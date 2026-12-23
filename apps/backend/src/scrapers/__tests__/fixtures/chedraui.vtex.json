@@ -1,0 +1,43 @@
+[
+  {
+    "productId": "3948120",
+    "productName": "Pantalla Hisense 55 Pulgadas 4K QLED Google TV 55U6N",
+    "brand": "Hisense",
+    "categories": ["/Electronica/Pantallas/"],
+    "link": "https://www.chedraui.com.mx/pantalla-hisense-55-qled-3948120/p",
+    "linkText": "pantalla-hisense-55-qled-3948120",
+    "pickupStore": {
+      "storeId": "CH-042",
+      "storeName": "Chedraui Selecto Polanco",
+      "postalCode": "11560",
+      "city": "CDMX",
+      "available": true,
+      "estimatedPickup": "Recoge hoy en 3 horas"
+    },
+    "items": [
+      {
+        "itemId": "3948120",
+        "name": "Pantalla Hisense 55U6N",
+        "images": [
+          {
+            "imageUrl": "https://chedrauimx.vtexassets.com/arquivos/ids/556677/hisense-55u6n.jpg"
+          }
+        ],
+        "sellers": [
+          {
+            "sellerId": "chedraui042",
+            "sellerName": "Chedraui Selecto Polanco",
+            "sellerDefault": true,
+            "commertialOffer": {
+              "ListPrice": 11999,
+              "Price": 8499,
+              "AvailableQuantity": 5,
+              "IsAvailable": true,
+              "PromotionTeasers": [{ "Name": "Bonificación Mi Chedraui" }]
+            }
+          }
+        ]
+      }
+    ]
+  }
+]

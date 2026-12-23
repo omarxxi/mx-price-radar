@@ -1,0 +1,22 @@
+{
+  "name": "mx-price-radar",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Keepa-style Mexican price tracker and electronics deal alert system",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace=@mx-price-radar/shared && npm run build --workspace=@mx-price-radar/backend && npm run build --workspace=@mx-price-radar/web && npm run build --workspace=@mx-price-radar/extension",
+    "typecheck": "npm run typecheck --workspace=@mx-price-radar/shared && npm run typecheck --workspace=@mx-price-radar/backend && npm run typecheck --workspace=@mx-price-radar/web && npm run typecheck --workspace=@mx-price-radar/extension",
+    "dev:backend": "npm run dev --workspace=@mx-price-radar/backend",
+    "dev:web": "npm run dev --workspace=@mx-price-radar/web",
+    "dev:extension": "npm run dev --workspace=@mx-price-radar/extension",
+    "db:init": "npm run db:init --workspace=@mx-price-radar/backend"
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "npm": ">=10.0.0"
+  }
+}

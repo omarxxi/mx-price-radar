@@ -1,0 +1,42 @@
+[
+  {
+    "productId": "1500459122",
+    "productName": "Consola Nintendo Switch Modelo OLED 64GB Blanco",
+    "brand": "Nintendo",
+    "categories": ["/Videojuegos/Consolas/"],
+    "link": "https://www.elektra.mx/consola-nintendo-switch-oled-1500459122/p",
+    "linkText": "consola-nintendo-switch-oled-1500459122",
+    "items": [
+      {
+        "itemId": "1500459122",
+        "name": "Nintendo Switch OLED Blanco",
+        "images": [
+          {
+            "imageUrl": "https://elektra.vtexassets.com/arquivos/ids/123456/switch-oled.jpg"
+          }
+        ],
+        "sellers": [
+          {
+            "sellerId": "1",
+            "sellerName": "Elektra",
+            "sellerDefault": true,
+            "commertialOffer": {
+              "ListPrice": 7499,
+              "Price": 5999,
+              "AvailableQuantity": 14,
+              "IsAvailable": true,
+              "Installments": [
+                {
+                  "Value": 145,
+                  "NumberOfInstallments": 78,
+                  "PaymentSystemName": "Crédito Elektra",
+                  "Name": "Crédito Elektra 78 semanas"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ]
+  }
+]
