@@ -3,7 +3,13 @@ import type {
   AlertChannelSchema,
   AlertRuleSchema,
   BranchPickupSchema,
+  CategoryFilterDecisionSchema,
+  CategoryFilterInputSchema,
+  CategoryRuleMatchTypeSchema,
+  CategoryRuleModeSchema,
+  CategoryRuleSchema,
   CreateAlertRuleInputSchema,
+  CreateCategoryRuleInputSchema,
   CreatePricePointInputSchema,
   CreateProductInputSchema,
   CurrencySchema,
@@ -13,6 +19,7 @@ import type {
   ProductSchema,
   StockStatusSchema,
   StoreSlugSchema,
+  UpdateCategoryRuleInputSchema,
 } from "./schemas.js";
 
 export type Currency = z.infer<typeof CurrencySchema>;
@@ -33,6 +40,14 @@ export interface AlertRule extends z.infer<typeof AlertRuleSchema> {}
 export interface CreateAlertRuleInput extends z.infer<typeof CreateAlertRuleInputSchema> {}
 
 export interface DealEvent extends z.infer<typeof DealEventSchema> {}
+
+export type CategoryRuleMode = z.infer<typeof CategoryRuleModeSchema>;
+export type CategoryRuleMatchType = z.infer<typeof CategoryRuleMatchTypeSchema>;
+export interface CategoryRule extends z.infer<typeof CategoryRuleSchema> {}
+export interface CreateCategoryRuleInput extends z.infer<typeof CreateCategoryRuleInputSchema> {}
+export interface UpdateCategoryRuleInput extends z.infer<typeof UpdateCategoryRuleInputSchema> {}
+export interface CategoryFilterInput extends z.infer<typeof CategoryFilterInputSchema> {}
+export interface CategoryFilterDecision extends z.infer<typeof CategoryFilterDecisionSchema> {}
 
 /**
  * Normalized snapshot returned by a Mexican retailer StoreAdapter.

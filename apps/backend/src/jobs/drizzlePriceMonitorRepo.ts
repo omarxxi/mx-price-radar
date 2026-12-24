@@ -1,8 +1,17 @@
 import crypto from "node:crypto";
 import { desc, eq } from "drizzle-orm";
-import { db } from "../db/client.ts";
+import { db, sqlite } from "../db/client.ts";
+import { runInSqliteTransaction } from "../db/pragmas.ts";
 import { dealEvents, priceHistory, products } from "../db/schema.ts";
 import type { ScraperStoreSlug } from "../scrapers/types.ts";
+import {
+  listCategoryRulesSqlite,
+  type CategoryRule,
+} from "../services/categoryFilter.ts";
+import {
+  writeDeltaPriceSnapshotSqlite,
+  type DeltaPriceWriteResult,
+} from "../services/deltaPriceWriter.ts";
 import {
   normalizeProductPriority,
   type MonitoredProductRecord,
@@ -25,7 +34,12 @@ export function createDrizzlePriceMonitorRepository(): PriceMonitorRepository {
         category: row.category,
         imageUrl: row.imageUrl,
         priority: normalizeProductPriority(row.priority),
+        isPinned: row.isPinned,
       }));
+    },
+
+    async getCategoryRules(): Promise<CategoryRule[]> {
+      return listCategoryRulesSqlite(sqlite);
     },
 
     async getPriceHistory(productId: string) {
@@ -53,37 +67,42 @@ export function createDrizzlePriceMonitorRepository(): PriceMonitorRepository {
         .limit(20);
     },
 
-    async savePricePoint(productId, snapshot): Promise<string> {
-      const id = crypto.randomUUID();
-      await db.insert(priceHistory).values({
-        id,
+    async savePricePoint(productId, snapshot): Promise<DeltaPriceWriteResult> {
+      return writeDeltaPriceSnapshotSqlite(sqlite, {
+        id: crypto.randomUUID(),
         productId,
         currency: snapshot.currency,
         listPriceCentavos: snapshot.listPriceCentavos,
         promoPriceCentavos: snapshot.promoPriceCentavos,
         promoLabel: snapshot.promoLabel,
         stockStatus: snapshot.stockStatus,
-        branchPickupJson: snapshot.branchPickup ? JSON.stringify(snapshot.branchPickup) : null,
+        sellerName: snapshot.sellerName ?? null,
+        weeklyCreditCentavos: snapshot.weeklyCredit?.weeklyPriceCentavos ?? null,
+        branchPickup: snapshot.branchPickup,
         capturedAt: snapshot.capturedAt,
       });
-      return id;
     },
 
     async saveDealEvent(event): Promise<void> {
-      await db.insert(dealEvents).values({
-        id: event.id,
-        productId: event.productId,
-        pricePointId: event.pricePointId,
-        alertRuleId: null,
-        severity: event.severity,
-        baselinePriceCentavos: event.baselinePriceCentavos,
-        detectedPriceCentavos: event.detectedPriceCentavos,
-        dropPercent: event.dropPercent,
-        zScore: null,
-        summary: event.summary,
-        notifiedChannelsJson: JSON.stringify(event.notifiedChannels),
-        readAt: null,
-        createdAt: event.createdAt,
+      runInSqliteTransaction(sqlite, () => {
+        sqlite
+          .prepare(
+            `INSERT INTO deal_events
+              (id, product_id, price_point_id, alert_rule_id, severity, baseline_price_centavos, detected_price_centavos, drop_percent, z_score, summary, notified_channels_json, read_at, created_at)
+             VALUES (?, ?, ?, NULL, ?, ?, ?, ?, NULL, ?, ?, NULL, ?)`,
+          )
+          .run(
+            event.id,
+            event.productId,
+            event.pricePointId,
+            event.severity,
+            event.baselinePriceCentavos,
+            event.detectedPriceCentavos,
+            event.dropPercent,
+            event.summary,
+            JSON.stringify(event.notifiedChannels),
+            event.createdAt,
+          );
       });
     },
   };

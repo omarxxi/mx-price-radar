@@ -10,6 +10,11 @@ import {
   NotifierService,
   getStoreDisplayName,
 } from "../services/notifier.ts";
+import {
+  evaluateCategoryRules,
+  type CategoryRule,
+} from "../services/categoryFilter.ts";
+import type { DeltaPriceWriteResult } from "../services/deltaPriceWriter.ts";
 
 export type ProductPriority = "high" | "standard";
 export type MonitorPriorityTier = ProductPriority | "all";
@@ -112,13 +117,15 @@ export interface MonitoredProductRecord {
   category: string | null;
   imageUrl: string | null;
   priority: ProductPriority;
+  isPinned?: boolean;
 }
 
 export interface PriceMonitorRepository {
   listActiveProducts(): Promise<MonitoredProductRecord[]>;
   getPriceHistory(productId: string): Promise<HistoricalPriceEntry[]>;
   getRecentAlerts(productId: string): Promise<RecentAlertEntry[]>;
-  savePricePoint(productId: string, snapshot: ScrapedProduct): Promise<string>;
+  getCategoryRules?(): Promise<CategoryRule[]>;
+  savePricePoint(productId: string, snapshot: ScrapedProduct): Promise<DeltaPriceWriteResult>;
   saveDealEvent(event: {
     id: string;
     productId: string;
@@ -141,6 +148,8 @@ export interface PriceMonitorBatchResult {
   tier: MonitorPriorityTier;
   totalMatched: number;
   checked: number;
+  skippedUnchanged: number;
+  skippedFiltered: number;
   dealsDetected: number;
   alertsSent: number;
   errors: Array<{ productId: string; message: string }>;
@@ -153,6 +162,8 @@ export interface PriceMonitorBatchOptions {
   scraper: ProductExtractor;
   dealDetector?: DealDetectorService;
   notifier: NotifierService;
+  categoryRules?: ReadonlyArray<CategoryRule>;
+  logger?: (message: string) => void;
   sleep?: (ms: number) => Promise<void>;
   random?: () => number;
   minJitterMs?: number;
@@ -339,7 +350,14 @@ export async function runPriceMonitorBatch(
           return options.tier === "high" ? highPriority : !highPriority;
         });
 
+  const activeRules =
+    options.categoryRules ??
+    (options.repository.getCategoryRules ? await options.repository.getCategoryRules() : []);
+  const log = options.logger ?? ((message: string) => console.log(message));
+
   let checked = 0;
+  let skippedUnchanged = 0;
+  let skippedFiltered = 0;
   let dealsDetected = 0;
   let alertsSent = 0;
   const errors: Array<{ productId: string; message: string }> = [];
@@ -349,8 +367,25 @@ export async function runPriceMonitorBatch(
     const product = targets[index];
     if (!product) continue;
 
+    if (activeRules.length > 0 && product.isPinned !== true) {
+      const decision = evaluateCategoryRules(
+        {
+          title: product.title,
+          category: product.category,
+          url: product.url,
+          isPinned: false,
+        },
+        activeRules,
+      );
+      if (!decision.allowed) {
+        skippedFiltered += 1;
+        log(`[categoryFilter] Skipped "${product.title}": ${decision.reason}`);
+        continue;
+      }
+    }
+
     // Apply randomized 2-8s jitter between consecutive requests to avoid rate limits
-    if (index > 0) {
+    if (checked > 0) {
       const jitterMs = computeRandomJitterMs(minJitterMs, maxJitterMs, random);
       appliedJittersMs.push(jitterMs);
       await sleep(jitterMs);
@@ -365,7 +400,11 @@ export async function runPriceMonitorBatch(
         options.repository.getRecentAlerts(product.id),
       ]);
 
-      const pricePointId = await options.repository.savePricePoint(product.id, snapshot);
+      const writeResult = await options.repository.savePricePoint(product.id, snapshot);
+      if (!writeResult.written) {
+        skippedUnchanged += 1;
+        continue;
+      }
 
       const detection = dealDetector.evaluate({
         productId: product.id,
@@ -401,7 +440,7 @@ export async function runPriceMonitorBatch(
         await options.repository.saveDealEvent({
           id: crypto.randomUUID(),
           productId: product.id,
-          pricePointId,
+          pricePointId: writeResult.pricePointId,
           severity: detection.flag,
           baselinePriceCentavos: detection.baselinePriceCentavos,
           detectedPriceCentavos: detection.effectivePriceCentavos,
@@ -425,6 +464,8 @@ export async function runPriceMonitorBatch(
     tier: options.tier,
     totalMatched: targets.length,
     checked,
+    skippedUnchanged,
+    skippedFiltered,
     dealsDetected,
     alertsSent,
     errors,

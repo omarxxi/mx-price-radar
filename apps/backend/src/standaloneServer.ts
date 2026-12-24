@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { configureSqlitePragmas, ensureMilestone2Schema } from "./db/pragmas.ts";
 import {
   CDMX_TIMEZONE,
   DAYTIME_CRON_DEFAULT,
@@ -12,7 +13,19 @@ import {
 } from "./jobs/priceMonitor.ts";
 import { createDefaultScraperRegistry } from "./scrapers/registry.ts";
 import type { BranchPickupMetadata, ScraperStoreSlug } from "./scrapers/types.ts";
+import {
+  createCategoryRuleSqlite,
+  deleteCategoryRuleSqlite,
+  ensureDefaultCategoryRulesSqlite,
+  evaluateCategoryRules,
+  listCategoryRulesSqlite,
+  resetDefaultCategoryRulesSqlite,
+  updateCategoryRuleSqlite,
+  type CategoryRuleMatchType,
+  type CategoryRuleMode,
+} from "./services/categoryFilter.ts";
 import { DealDetectorService, type DealFlag } from "./services/dealDetector.ts";
+import { writeDeltaPriceSnapshotSqlite } from "./services/deltaPriceWriter.ts";
 import {
   NotifierService,
   formatMxnFromCentavos,
@@ -32,9 +45,10 @@ const schemaSqlPath = path.join(__dirname, "db", "schema.sql");
 
 fs.mkdirSync(path.dirname(dbPath), { recursive: true });
 const db = new Database(dbPath);
-db.exec("PRAGMA journal_mode = WAL;");
-db.exec("PRAGMA foreign_keys = ON;");
+configureSqlitePragmas(db);
 db.exec(fs.readFileSync(schemaSqlPath, "utf8"));
+ensureMilestone2Schema(db);
+ensureDefaultCategoryRulesSqlite(db);
 
 const isConfigured = (val: string | undefined): boolean =>
   typeof val === "string" && val.trim().length > 0 && !val.trim().startsWith("your_");
@@ -63,7 +77,7 @@ const notifier = new NotifierService({
 
 const CORS_HEADERS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+  "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type, Authorization",
 };
 
@@ -98,6 +112,10 @@ interface ProductRow {
   currency: string;
   priority: string;
   is_active: number;
+  is_pinned?: number;
+  last_checked_at?: string | null;
+  last_price_change_at?: string | null;
+  last_seen_unchanged_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -110,6 +128,8 @@ interface PriceHistoryRow {
   promo_price_centavos: number | null;
   promo_label: string | null;
   stock_status: string;
+  seller_name?: string | null;
+  weekly_credit_centavos?: number | null;
   branch_pickup_json: string | null;
   captured_at: string;
 }
@@ -179,6 +199,10 @@ function mapProduct(row: ProductRow) {
     currency: row.currency,
     priority: row.priority === "high" ? "high" : "standard",
     isActive: row.is_active !== 0,
+    isPinned: (row.is_pinned ?? 0) !== 0,
+    lastCheckedAt: row.last_checked_at ?? null,
+    lastPriceChangeAt: row.last_price_change_at ?? null,
+    lastSeenUnchangedAt: row.last_seen_unchanged_at ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -272,6 +296,8 @@ async function recordPriceAndEvaluateDeal(params: {
   promoPriceCentavos: number | null;
   promoLabel: string | null;
   stockStatus: string;
+  sellerName?: string | null;
+  weeklyCreditCentavos?: number | null;
   branchPickup: BranchPickupMetadata | null;
   capturedAt: string;
 }) {
@@ -295,21 +321,29 @@ async function recordPriceAndEvaluateDeal(params: {
     created_at: string;
   }>;
 
-  const pricePointId = crypto.randomUUID();
-  db.query(
-    `INSERT INTO price_history
-      (id, product_id, currency, list_price_centavos, promo_price_centavos, promo_label, stock_status, branch_pickup_json, captured_at)
-     VALUES (?, ?, 'MXN', ?, ?, ?, ?, ?, ?)`,
-  ).run(
-    pricePointId,
-    params.productId,
-    params.listPriceCentavos,
-    params.promoPriceCentavos,
-    params.promoLabel,
-    params.stockStatus,
-    params.branchPickup ? JSON.stringify(params.branchPickup) : null,
-    params.capturedAt,
-  );
+  const writeResult = writeDeltaPriceSnapshotSqlite(db, {
+    id: crypto.randomUUID(),
+    productId: params.productId,
+    currency: "MXN",
+    listPriceCentavos: params.listPriceCentavos,
+    promoPriceCentavos: params.promoPriceCentavos,
+    promoLabel: params.promoLabel,
+    stockStatus: params.stockStatus,
+    sellerName: params.sellerName ?? null,
+    weeklyCreditCentavos: params.weeklyCreditCentavos ?? null,
+    branchPickup: params.branchPickup,
+    capturedAt: params.capturedAt,
+  });
+
+  if (!writeResult.written) {
+    return {
+      pricePointId: writeResult.pricePointId,
+      written: false,
+      reason: writeResult.reason,
+      deal: null,
+      dealEventId: null,
+    };
+  }
 
   const deal = dealDetector.evaluate({
     productId: params.productId,
@@ -356,7 +390,7 @@ async function recordPriceAndEvaluateDeal(params: {
     ).run(
       dealEventId,
       params.productId,
-      pricePointId,
+      writeResult.pricePointId,
       deal.flag,
       deal.baselinePriceCentavos,
       deal.effectivePriceCentavos,
@@ -367,7 +401,13 @@ async function recordPriceAndEvaluateDeal(params: {
     );
   }
 
-  return { pricePointId, deal, dealEventId };
+  return {
+    pricePointId: writeResult.pricePointId,
+    written: true,
+    reason: writeResult.reason,
+    deal,
+    dealEventId,
+  };
 }
 
 const port = Number(process.env["PORT"] ?? 3001);
@@ -468,6 +508,8 @@ const server = Bun.serve({
             promoPriceCentavos: scraped.promoPriceCentavos,
             promoLabel: scraped.promoLabel,
             stockStatus: scraped.stockStatus,
+            sellerName: scraped.sellerName ?? null,
+            weeklyCreditCentavos: scraped.weeklyCredit?.weeklyPriceCentavos ?? null,
             branchPickup: scraped.branchPickup,
             capturedAt: scraped.capturedAt,
           });
@@ -485,6 +527,8 @@ const server = Bun.serve({
             durationMs,
             scraped,
             pricePointId: recorded.pricePointId,
+            written: recorded.written,
+            reason: recorded.reason,
             deal: recorded.deal,
           });
         } catch (error) {
@@ -549,7 +593,7 @@ const server = Bun.serve({
         if (existing) {
           productId = existing.id;
           db.query(
-            "UPDATE products SET title = ?, brand = ?, category = ?, image_url = ?, url = ?, priority = ?, is_active = 1, updated_at = ? WHERE id = ?",
+            "UPDATE products SET title = ?, brand = ?, category = ?, image_url = ?, url = ?, priority = ?, is_active = 1, is_pinned = 1, updated_at = ? WHERE id = ?",
           ).run(
             scraped.title,
             scraped.brand,
@@ -563,8 +607,8 @@ const server = Bun.serve({
         } else {
           productId = crypto.randomUUID();
           db.query(
-            `INSERT INTO products (id, store_slug, external_sku, url, title, brand, category, image_url, currency, priority, is_active, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'MXN', ?, 1, ?, ?)`,
+            `INSERT INTO products (id, store_slug, external_sku, url, title, brand, category, image_url, currency, priority, is_active, is_pinned, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'MXN', ?, 1, 1, ?, ?)`,
           ).run(
             productId,
             scraped.storeSlug,
@@ -590,6 +634,8 @@ const server = Bun.serve({
           promoPriceCentavos: scraped.promoPriceCentavos,
           promoLabel: scraped.promoLabel,
           stockStatus: scraped.stockStatus,
+          sellerName: scraped.sellerName ?? null,
+          weeklyCreditCentavos: scraped.weeklyCredit?.weeklyPriceCentavos ?? null,
           branchPickup: scraped.branchPickup,
           capturedAt: scraped.capturedAt,
         });
@@ -620,6 +666,8 @@ const server = Bun.serve({
           {
             product: mapProduct(savedProduct),
             initialPricePointId: recorded.pricePointId,
+            written: recorded.written,
+            reason: recorded.reason,
             scraped,
             alertRuleId,
             deal: recorded.deal,
@@ -640,6 +688,8 @@ const server = Bun.serve({
           listPriceCentavos: number;
           promoPriceCentavos?: number | null;
           promoLabel?: string | null;
+          sellerName?: string | null;
+          weeklyCreditCentavos?: number | null;
           stockStatus?: string;
           branchPickup?: BranchPickupMetadata | null;
           capturedAt?: string;
@@ -668,6 +718,26 @@ const server = Bun.serve({
             productId,
           );
         } else {
+          const rules = listCategoryRulesSqlite(db);
+          const decision = evaluateCategoryRules(
+            {
+              title: body.title,
+              category: body.category ?? null,
+              url: body.url,
+              isPinned: false,
+            },
+            rules,
+          );
+          if (!decision.allowed) {
+            console.log(`[categoryFilter] Dropped ingested "${body.title}": ${decision.reason}`);
+            return jsonResponse({
+              dropped: true,
+              written: false,
+              reason: decision.reason,
+              decision,
+            });
+          }
+
           productId = crypto.randomUUID();
           const priority = isHighPriorityElectronics({
             priority: "standard",
@@ -677,8 +747,8 @@ const server = Bun.serve({
             ? "high"
             : "standard";
           db.query(
-            `INSERT INTO products (id, store_slug, external_sku, url, title, brand, category, image_url, currency, priority, is_active, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'MXN', ?, 1, ?, ?)`,
+            `INSERT INTO products (id, store_slug, external_sku, url, title, brand, category, image_url, currency, priority, is_active, is_pinned, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'MXN', ?, 1, 0, ?, ?)`,
           ).run(
             productId,
             body.storeSlug,
@@ -704,6 +774,8 @@ const server = Bun.serve({
           promoPriceCentavos: body.promoPriceCentavos ?? null,
           promoLabel: body.promoLabel ?? null,
           stockStatus: body.stockStatus ?? "unknown",
+          sellerName: body.sellerName ?? null,
+          weeklyCreditCentavos: body.weeklyCreditCentavos ?? null,
           branchPickup: body.branchPickup ?? null,
           capturedAt: body.capturedAt ?? now,
         });
@@ -712,10 +784,12 @@ const server = Bun.serve({
           {
             productId,
             pricePointId: recorded.pricePointId,
+            written: recorded.written,
+            reason: recorded.reason,
             dealEventId: recorded.dealEventId,
             deal: recorded.deal,
           },
-          201,
+          recorded.written ? 201 : 200,
         );
       }
 
@@ -1011,6 +1085,109 @@ const server = Bun.serve({
         const id = decodeURIComponent(watchDeleteMatch[1]);
         db.query("DELETE FROM category_watches WHERE id = ?").run(id);
         return jsonResponse({ ok: true, id });
+      }
+
+      if (req.method === "GET" && pathname === "/api/category-rules") {
+        return jsonResponse({ rules: listCategoryRulesSqlite(db) });
+      }
+
+      if (req.method === "POST" && pathname === "/api/category-rules") {
+        const body = (await req.json()) as {
+          mode?: string;
+          matchType?: string;
+          pattern?: string;
+          enabled?: boolean;
+        };
+        const validMode = body.mode === "allow" || body.mode === "avoid";
+        const validMatchType =
+          body.matchType === "category" ||
+          body.matchType === "keyword" ||
+          body.matchType === "url_pattern";
+        if (!validMode || !validMatchType || !body.pattern?.trim()) {
+          return jsonResponse({ error: "Invalid category rule payload" }, 400);
+        }
+        const rule = createCategoryRuleSqlite(db, {
+          mode: body.mode as CategoryRuleMode,
+          matchType: body.matchType as CategoryRuleMatchType,
+          pattern: body.pattern.trim(),
+          ...(body.enabled !== undefined ? { enabled: body.enabled } : {}),
+        });
+        return jsonResponse({ rule }, 201);
+      }
+
+      if (req.method === "POST" && pathname === "/api/category-rules/evaluate") {
+        const body = (await req.json()) as {
+          title?: string;
+          category?: string | null;
+          url?: string | null;
+          isPinned?: boolean;
+        };
+        if (!body.title?.trim()) {
+          return jsonResponse({ error: "Missing title for evaluation" }, 400);
+        }
+        const rules = listCategoryRulesSqlite(db);
+        const decision = evaluateCategoryRules(
+          {
+            title: body.title,
+            ...(body.category !== undefined ? { category: body.category } : {}),
+            ...(body.url !== undefined ? { url: body.url } : {}),
+            ...(body.isPinned !== undefined ? { isPinned: body.isPinned } : {}),
+          },
+          rules,
+          { explicitTest: true },
+        );
+        return jsonResponse(decision);
+      }
+
+      if (req.method === "POST" && pathname === "/api/category-rules/reset-defaults") {
+        const rules = resetDefaultCategoryRulesSqlite(db);
+        return jsonResponse({ ok: true, rules });
+      }
+
+      const ruleIdMatch = pathname.match(/^\/api\/category-rules\/([^/]+)$/);
+      if (ruleIdMatch?.[1]) {
+        const id = decodeURIComponent(ruleIdMatch[1]);
+        if (req.method === "PATCH") {
+          const body = (await req.json()) as {
+            mode?: string;
+            matchType?: string;
+            pattern?: string;
+            enabled?: boolean;
+          };
+          const patch: {
+            mode?: CategoryRuleMode;
+            matchType?: CategoryRuleMatchType;
+            pattern?: string;
+            enabled?: boolean;
+          } = {};
+          if (body.mode === "allow" || body.mode === "avoid") patch.mode = body.mode;
+          if (
+            body.matchType === "category" ||
+            body.matchType === "keyword" ||
+            body.matchType === "url_pattern"
+          ) {
+            patch.matchType = body.matchType;
+          }
+          if (typeof body.pattern === "string" && body.pattern.trim().length > 0) {
+            patch.pattern = body.pattern.trim();
+          }
+          if (typeof body.enabled === "boolean") {
+            patch.enabled = body.enabled;
+          }
+          const updated = updateCategoryRuleSqlite(db, id, patch);
+          if (!updated) {
+            return jsonResponse({ error: "Category rule not found" }, 404);
+          }
+          return jsonResponse({ rule: updated });
+        }
+
+        if (req.method === "DELETE") {
+          const deleted = deleteCategoryRuleSqlite(db, id);
+          if (!deleted) {
+            return jsonResponse({ error: "Category rule not found" }, 404);
+          }
+          return jsonResponse({ ok: true, id });
+        }
       }
 
       return jsonResponse({ error: `Route not found: ${req.method} ${pathname}` }, 404);

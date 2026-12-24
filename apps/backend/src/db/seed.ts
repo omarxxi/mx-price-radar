@@ -3,6 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DealDetectorService } from "../services/dealDetector.ts";
+import { configureSqlitePragmas, ensureMilestone2Schema } from "./pragmas.ts";
+import { ensureDefaultCategoryRulesSqlite } from "../services/categoryFilter.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const backendRoot = path.resolve(__dirname, "../..");
@@ -14,9 +16,10 @@ const schemaSqlPath = path.join(__dirname, "schema.sql");
 
 fs.mkdirSync(path.dirname(dbPath), { recursive: true });
 const db = new Database(dbPath);
-db.exec("PRAGMA journal_mode = WAL;");
-db.exec("PRAGMA foreign_keys = ON;");
+configureSqlitePragmas(db);
 db.exec(fs.readFileSync(schemaSqlPath, "utf8"));
+ensureMilestone2Schema(db);
+const seededRulesCount = ensureDefaultCategoryRulesSqlite(db);
 
 const now = new Date();
 const daysAgoIso = (days: number): string =>
@@ -238,8 +241,8 @@ const detector = new DealDetectorService();
 
 const deleteProductStmt = db.query("DELETE FROM products WHERE id = ?");
 const insertProductStmt = db.query(
-  `INSERT INTO products (id, store_slug, external_sku, url, title, brand, category, image_url, currency, priority, is_active, created_at, updated_at)
-   VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 'MXN', 'high', 1, ?, ?)`,
+  `INSERT INTO products (id, store_slug, external_sku, url, title, brand, category, image_url, currency, priority, is_active, is_pinned, last_checked_at, last_price_change_at, created_at, updated_at)
+   VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 'MXN', 'high', 1, 1, ?, ?, ?, ?)`,
 );
 const insertHistoryStmt = db.query(
   `INSERT INTO price_history (id, product_id, currency, list_price_centavos, promo_price_centavos, promo_label, stock_status, branch_pickup_json, captured_at)
@@ -266,6 +269,8 @@ for (const spec of seedProducts) {
     spec.title,
     spec.brand,
     spec.category,
+    lastPoint.capturedAt,
+    lastPoint.capturedAt,
     firstPoint.capturedAt,
     lastPoint.capturedAt,
   );
@@ -365,7 +370,7 @@ insertWatch.run(
 );
 
 console.log(
-  `Seeded SQLite at ${dbPath}: ${seedProducts.length} products, ${seededHistoryCount} price_history rows, ${seededDealsCount} deal_events rows, 4 category_watches.`,
+  `Seeded SQLite at ${dbPath}: ${seedProducts.length} products, ${seededHistoryCount} price_history rows, ${seededDealsCount} deal_events rows, 4 category_watches, ${seededRulesCount} new category_rules.`,
 );
 const finalDeals = db
   .query("SELECT id, severity, drop_percent, detected_price_centavos FROM deal_events")

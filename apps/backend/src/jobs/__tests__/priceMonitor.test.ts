@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { ScrapedProduct } from "../../scrapers/types.ts";
 import { NotifierService, type FetchLike } from "../../services/notifier.ts";
+import { buildDefaultCategoryRules } from "../../services/categoryFilter.ts";
 import {
   CDMX_TIMEZONE,
   MAX_JITTER_MS,
@@ -89,7 +90,12 @@ describe("priceMonitor dual-tier cron job", () => {
         return [];
       },
       async savePricePoint(productId) {
-        return `pp-${productId}`;
+        return {
+          written: true,
+          reason: "delta" as const,
+          pricePointId: `pp-${productId}`,
+          checkedAt: new Date().toISOString(),
+        };
       },
       async saveDealEvent(event) {
         savedDealEvents.push(event);
@@ -209,5 +215,104 @@ describe("priceMonitor dual-tier cron job", () => {
     assert.equal(normalizeProductPriority("urgent"), "standard");
     assert.equal(normalizeProductPriority(null), "standard");
     assert.equal(normalizeProductPriority(undefined), "standard");
+  });
+
+  it("skips avoided non-pinned products and skips duplicate deal events on unchanged snapshots", async () => {
+    const logged: string[] = [];
+    const alerts: unknown[] = [];
+    const repo: PriceMonitorRepository = {
+      async listActiveProducts() {
+        return [
+          {
+            id: "prod-bread",
+            storeSlug: "chedraui",
+            url: "https://www.chedraui.com.mx/pan-blanco/p",
+            title: "Pan Blanco Grande",
+            category: "Panadería",
+            imageUrl: null,
+            priority: "high",
+            isPinned: false,
+          },
+          {
+            id: "prod-tv-unchanged",
+            storeSlug: "liverpool",
+            url: "https://www.liverpool.com.mx/tienda/pdp/tv/999",
+            title: "Pantalla Samsung 55",
+            category: "Pantallas",
+            imageUrl: null,
+            priority: "high",
+            isPinned: true,
+          },
+        ];
+      },
+      async getPriceHistory() {
+        return [
+          {
+            listPriceCentavos: 2000000,
+            promoPriceCentavos: null,
+            capturedAt: new Date(Date.now() - 86_400_000).toISOString(),
+          },
+        ];
+      },
+      async getRecentAlerts() {
+        return [];
+      },
+      async savePricePoint(productId) {
+        return {
+          written: false,
+          reason: "unchanged",
+          pricePointId: `pp-${productId}`,
+          checkedAt: new Date().toISOString(),
+        };
+      },
+      async saveDealEvent(event) {
+        alerts.push(event);
+      },
+    };
+
+    const scraper = {
+      async extractProduct(url: string): Promise<ScrapedProduct> {
+        return {
+          storeSlug: "liverpool",
+          externalSku: "999",
+          url,
+          title: "Pantalla Samsung 55",
+          brand: "Samsung",
+          category: "Pantallas",
+          imageUrl: null,
+          currency: "MXN",
+          listPriceCentavos: 2000000,
+          promoPriceCentavos: 1200000,
+          promoLabel: null,
+          stockStatus: "in_stock",
+          branchPickup: null,
+          capturedAt: new Date().toISOString(),
+        };
+      },
+    };
+
+    const notifier = new NotifierService({}, async () => ({
+      ok: true,
+      status: 200,
+      text: async () => '{"ok":true}',
+    }));
+
+    const result = await runPriceMonitorBatch({
+      tier: "all",
+      repository: repo,
+      scraper,
+      notifier,
+      categoryRules: buildDefaultCategoryRules("2026-12-24T00:00:00.000Z"),
+      logger: (msg) => logged.push(msg),
+      sleep: async () => {},
+    });
+
+    assert.equal(result.skippedFiltered, 1);
+    assert.equal(result.checked, 1);
+    assert.equal(result.skippedUnchanged, 1);
+    assert.equal(result.dealsDetected, 0);
+    assert.equal(result.alertsSent, 0);
+    assert.equal(alerts.length, 0);
+    assert.ok(logged.some((m) => m.includes("Pan Blanco Grande")));
   });
 });

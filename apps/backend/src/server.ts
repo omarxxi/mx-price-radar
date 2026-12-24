@@ -3,15 +3,18 @@ import cors from "@fastify/cors";
 import {
   AlertChannelSchema,
   BranchPickupSchema,
+  CategoryFilterInputSchema,
   CentavosSchema,
   CreateAlertRuleInputSchema,
+  CreateCategoryRuleInputSchema,
   StockStatusSchema,
   StoreSlugSchema,
+  UpdateCategoryRuleInputSchema,
 } from "@mx-price-radar/shared";
 import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import Fastify, { type FastifyInstance } from "fastify";
 import { z } from "zod";
-import { db } from "./db/client.ts";
+import { db, sqlite } from "./db/client.ts";
 import { alertRules, categoryWatches, dealEvents, priceHistory, products } from "./db/schema.ts";
 import {
   DAYTIME_CRON_DEFAULT,
@@ -21,7 +24,17 @@ import {
 } from "./jobs/priceMonitor.ts";
 import type { ScraperRegistry } from "./scrapers/registry.ts";
 import type { BranchPickupMetadata, ScraperStoreSlug } from "./scrapers/types.ts";
+import {
+  createCategoryRuleSqlite,
+  deleteCategoryRuleSqlite,
+  ensureDefaultCategoryRulesSqlite,
+  evaluateCategoryRules,
+  listCategoryRulesSqlite,
+  resetDefaultCategoryRulesSqlite,
+  updateCategoryRuleSqlite,
+} from "./services/categoryFilter.ts";
 import { DealDetectorService, type DealDetectionResult, type DealFlag } from "./services/dealDetector.ts";
+import { writeDeltaPriceSnapshotSqlite } from "./services/deltaPriceWriter.ts";
 import {
   NotifierService,
   formatMxnFromCentavos,
@@ -50,6 +63,8 @@ const IngestProductRequestSchema = z.object({
   listPriceCentavos: CentavosSchema,
   promoPriceCentavos: CentavosSchema.nullable().optional(),
   promoLabel: z.string().min(1).nullable().optional(),
+  sellerName: z.string().min(1).nullable().optional(),
+  weeklyCreditCentavos: CentavosSchema.nullable().optional(),
   stockStatus: StockStatusSchema.default("unknown"),
   branchPickup: BranchPickupSchema.nullable().optional(),
   capturedAt: z.string().datetime().optional(),
@@ -99,11 +114,19 @@ async function recordPriceAndEvaluateDeal(params: {
   promoPriceCentavos: number | null;
   promoLabel: string | null;
   stockStatus: string;
+  sellerName?: string | null;
+  weeklyCreditCentavos?: number | null;
   branchPickup: BranchPickupMetadata | null;
   capturedAt: string;
   dealDetector: DealDetectorService;
   notifier?: NotifierService;
-}): Promise<{ pricePointId: string; deal: DealDetectionResult; dealEventId: string | null }> {
+}): Promise<{
+  pricePointId: string;
+  written: boolean;
+  reason: "initial" | "delta" | "unchanged";
+  deal: DealDetectionResult | null;
+  dealEventId: string | null;
+}> {
   const historyRows = await db
     .select({
       listPriceCentavos: priceHistory.listPriceCentavos,
@@ -125,18 +148,29 @@ async function recordPriceAndEvaluateDeal(params: {
     .orderBy(desc(dealEvents.createdAt))
     .limit(20);
 
-  const pricePointId = crypto.randomUUID();
-  await db.insert(priceHistory).values({
-    id: pricePointId,
+  const writeResult = writeDeltaPriceSnapshotSqlite(sqlite, {
+    id: crypto.randomUUID(),
     productId: params.productId,
     currency: "MXN",
     listPriceCentavos: params.listPriceCentavos,
     promoPriceCentavos: params.promoPriceCentavos,
     promoLabel: params.promoLabel,
     stockStatus: params.stockStatus,
-    branchPickupJson: params.branchPickup ? JSON.stringify(params.branchPickup) : null,
+    sellerName: params.sellerName ?? null,
+    weeklyCreditCentavos: params.weeklyCreditCentavos ?? null,
+    branchPickup: params.branchPickup,
     capturedAt: params.capturedAt,
   });
+
+  if (!writeResult.written) {
+    return {
+      pricePointId: writeResult.pricePointId,
+      written: false,
+      reason: writeResult.reason,
+      deal: null,
+      dealEventId: null,
+    };
+  }
 
   const deal = params.dealDetector.evaluate({
     productId: params.productId,
@@ -175,7 +209,7 @@ async function recordPriceAndEvaluateDeal(params: {
     await db.insert(dealEvents).values({
       id: dealEventId,
       productId: params.productId,
-      pricePointId,
+      pricePointId: writeResult.pricePointId,
       alertRuleId: null,
       severity: deal.flag,
       baselinePriceCentavos: deal.baselinePriceCentavos,
@@ -189,12 +223,19 @@ async function recordPriceAndEvaluateDeal(params: {
     });
   }
 
-  return { pricePointId, deal, dealEventId };
+  return {
+    pricePointId: writeResult.pricePointId,
+    written: true,
+    reason: writeResult.reason,
+    deal,
+    dealEventId,
+  };
 }
 
 export async function buildServer(deps: ServerDependencies): Promise<FastifyInstance> {
   const app = Fastify({ logger: true });
   const dealDetector = deps.dealDetector ?? new DealDetectorService();
+  ensureDefaultCategoryRulesSqlite(sqlite);
 
   await app.register(cors, {
     origin: true,
@@ -301,6 +342,7 @@ export async function buildServer(deps: ServerDependencies): Promise<FastifyInst
           url: scraped.url,
           priority: resolvedPriority,
           isActive: true,
+          isPinned: true,
           updatedAt: now,
         })
         .where(eq(products.id, productId));
@@ -318,6 +360,7 @@ export async function buildServer(deps: ServerDependencies): Promise<FastifyInst
         currency: "MXN",
         priority: resolvedPriority,
         isActive: true,
+        isPinned: true,
         createdAt: now,
         updatedAt: now,
       });
@@ -333,6 +376,8 @@ export async function buildServer(deps: ServerDependencies): Promise<FastifyInst
       promoPriceCentavos: scraped.promoPriceCentavos,
       promoLabel: scraped.promoLabel,
       stockStatus: scraped.stockStatus,
+      sellerName: scraped.sellerName ?? null,
+      weeklyCreditCentavos: scraped.weeklyCredit?.weeklyPriceCentavos ?? null,
       branchPickup: scraped.branchPickup,
       capturedAt: scraped.capturedAt,
       dealDetector,
@@ -367,6 +412,8 @@ export async function buildServer(deps: ServerDependencies): Promise<FastifyInst
     return reply.status(201).send({
       product,
       initialPricePointId: recorded.pricePointId,
+      written: recorded.written,
+      reason: recorded.reason,
       scraped,
       alertRuleId,
       deal: recorded.deal,
@@ -409,6 +456,28 @@ export async function buildServer(deps: ServerDependencies): Promise<FastifyInst
         })
         .where(eq(products.id, productId));
     } else {
+      const rules = listCategoryRulesSqlite(sqlite);
+      const decision = evaluateCategoryRules(
+        {
+          title: data.title,
+          category: data.category ?? null,
+          url: data.url,
+          isPinned: false,
+        },
+        rules,
+      );
+      if (!decision.allowed) {
+        request.log.info(
+          `[categoryFilter] Dropped ingested "${data.title}": ${decision.reason}`,
+        );
+        return reply.status(200).send({
+          dropped: true,
+          written: false,
+          reason: decision.reason,
+          decision,
+        });
+      }
+
       productId = crypto.randomUUID();
       const priority = isHighPriorityElectronics({
         priority: "standard",
@@ -430,6 +499,7 @@ export async function buildServer(deps: ServerDependencies): Promise<FastifyInst
         currency: "MXN",
         priority,
         isActive: true,
+        isPinned: false,
         createdAt: now,
         updatedAt: now,
       });
@@ -445,15 +515,19 @@ export async function buildServer(deps: ServerDependencies): Promise<FastifyInst
       promoPriceCentavos: data.promoPriceCentavos ?? null,
       promoLabel: data.promoLabel ?? null,
       stockStatus: data.stockStatus,
+      sellerName: data.sellerName ?? null,
+      weeklyCreditCentavos: data.weeklyCreditCentavos ?? null,
       branchPickup: (data.branchPickup as BranchPickupMetadata | null | undefined) ?? null,
       capturedAt: data.capturedAt ?? now,
       dealDetector,
       ...(deps.notifier ? { notifier: deps.notifier } : {}),
     });
 
-    return reply.status(201).send({
+    return reply.status(recorded.written ? 201 : 200).send({
       productId,
       pricePointId: recorded.pricePointId,
+      written: recorded.written,
+      reason: recorded.reason,
       dealEventId: recorded.dealEventId,
       deal: recorded.deal,
     });
@@ -513,6 +587,8 @@ export async function buildServer(deps: ServerDependencies): Promise<FastifyInst
         promoPriceCentavos: scraped.promoPriceCentavos,
         promoLabel: scraped.promoLabel,
         stockStatus: scraped.stockStatus,
+        sellerName: scraped.sellerName ?? null,
+        weeklyCreditCentavos: scraped.weeklyCredit?.weeklyPriceCentavos ?? null,
         branchPickup: scraped.branchPickup,
         capturedAt: scraped.capturedAt,
         dealDetector,
@@ -938,6 +1014,79 @@ export async function buildServer(deps: ServerDependencies): Promise<FastifyInst
       .delete(categoryWatches)
       .where(eq(categoryWatches.id, request.params.id));
     return { ok: true, id: request.params.id };
+  });
+
+  app.get("/api/category-rules", async () => {
+    return { rules: listCategoryRulesSqlite(sqlite) };
+  });
+
+  app.post("/api/category-rules", async (request, reply) => {
+    const parsed = CreateCategoryRuleInputSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply
+        .status(400)
+        .send({ error: "Invalid category rule payload", details: parsed.error.flatten() });
+    }
+    const created = createCategoryRuleSqlite(sqlite, {
+      mode: parsed.data.mode,
+      matchType: parsed.data.matchType,
+      pattern: parsed.data.pattern,
+      ...(parsed.data.enabled !== undefined ? { enabled: parsed.data.enabled } : {}),
+    });
+    return reply.status(201).send({ rule: created });
+  });
+
+  app.patch<{ Params: { id: string } }>("/api/category-rules/:id", async (request, reply) => {
+    const parsed = UpdateCategoryRuleInputSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply
+        .status(400)
+        .send({ error: "Invalid category rule update payload", details: parsed.error.flatten() });
+    }
+    const updated = updateCategoryRuleSqlite(sqlite, request.params.id, {
+      ...(parsed.data.mode !== undefined ? { mode: parsed.data.mode } : {}),
+      ...(parsed.data.matchType !== undefined ? { matchType: parsed.data.matchType } : {}),
+      ...(parsed.data.pattern !== undefined ? { pattern: parsed.data.pattern } : {}),
+      ...(parsed.data.enabled !== undefined ? { enabled: parsed.data.enabled } : {}),
+    });
+    if (!updated) {
+      return reply.status(404).send({ error: "Category rule not found" });
+    }
+    return { rule: updated };
+  });
+
+  app.delete<{ Params: { id: string } }>("/api/category-rules/:id", async (request, reply) => {
+    const deleted = deleteCategoryRuleSqlite(sqlite, request.params.id);
+    if (!deleted) {
+      return reply.status(404).send({ error: "Category rule not found" });
+    }
+    return { ok: true, id: request.params.id };
+  });
+
+  app.post("/api/category-rules/evaluate", async (request, reply) => {
+    const parsed = CategoryFilterInputSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply
+        .status(400)
+        .send({ error: "Invalid evaluation payload", details: parsed.error.flatten() });
+    }
+    const rules = listCategoryRulesSqlite(sqlite);
+    const decision = evaluateCategoryRules(
+      {
+        title: parsed.data.title,
+        ...(parsed.data.category !== undefined ? { category: parsed.data.category } : {}),
+        ...(parsed.data.url !== undefined ? { url: parsed.data.url } : {}),
+        ...(parsed.data.isPinned !== undefined ? { isPinned: parsed.data.isPinned } : {}),
+      },
+      rules,
+      { explicitTest: true },
+    );
+    return decision;
+  });
+
+  app.post("/api/category-rules/reset-defaults", async () => {
+    const rules = resetDefaultCategoryRulesSqlite(sqlite);
+    return { ok: true, rules };
   });
 
   return app;

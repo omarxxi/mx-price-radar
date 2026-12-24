@@ -13,7 +13,12 @@ import {
 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { formatRelativeTimeMX, getStoreLabel } from "../lib/radarLogic.ts";
+import { CategoryRuleManager } from "./CategoryRuleManager.tsx";
 import type {
+  CategoryFilterDecision,
+  CategoryRule,
+  CategoryRuleMatchType,
+  CategoryRuleMode,
   CategoryWatchItem,
   DealSeverity,
   RadarCategory,
@@ -25,6 +30,7 @@ import type {
 export interface SettingsTabProps {
   health: ScraperHealthResponse;
   watches: CategoryWatchItem[];
+  categoryRules: CategoryRule[];
   online: boolean;
   onTestAlert: (flag: DealSeverity) => Promise<TestAlertResponse>;
   onAddWatch: (input: {
@@ -34,6 +40,19 @@ export interface SettingsTabProps {
     url: string;
   }) => Promise<void>;
   onDeleteWatch: (id: string) => Promise<void>;
+  onAddCategoryRule: (input: {
+    mode: CategoryRuleMode;
+    matchType: CategoryRuleMatchType;
+    pattern: string;
+  }) => Promise<void>;
+  onToggleCategoryRule: (id: string, enabled: boolean) => Promise<void>;
+  onDeleteCategoryRule: (id: string) => Promise<void>;
+  onResetCategoryRules: () => Promise<void>;
+  onEvaluateCategoryRules: (input: {
+    title: string;
+    category?: string | null;
+    url?: string | null;
+  }) => Promise<CategoryFilterDecision>;
 }
 
 const WATCH_STORES: ReadonlyArray<{ value: WebStoreSlug; label: string }> = [
@@ -56,10 +75,16 @@ const WATCH_CATEGORIES: ReadonlyArray<RadarCategory> = [
 export function SettingsTab({
   health,
   watches,
+  categoryRules,
   online,
   onTestAlert,
   onAddWatch,
   onDeleteWatch,
+  onAddCategoryRule,
+  onToggleCategoryRule,
+  onDeleteCategoryRule,
+  onResetCategoryRules,
+  onEvaluateCategoryRules,
 }: SettingsTabProps) {
   const [testingFlag, setTestingFlag] = useState<DealSeverity | null>(null);
   const [testResult, setTestResult] = useState<TestAlertResponse | null>(null);
@@ -472,6 +497,16 @@ export function SettingsTab({
           </div>
         )}
       </section>
+
+      <CategoryRuleManager
+        rules={categoryRules}
+        online={online}
+        onAddRule={onAddCategoryRule}
+        onToggleRule={onToggleCategoryRule}
+        onDeleteRule={onDeleteCategoryRule}
+        onResetDefaults={onResetCategoryRules}
+        onEvaluate={onEvaluateCategoryRules}
+      />
     </div>
   );
 }

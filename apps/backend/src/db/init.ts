@@ -1,4 +1,6 @@
 import { databasePath, sqlite } from "./client.js";
+import { configureSqlitePragmas, ensureMilestone2Schema } from "./pragmas.js";
+import { ensureDefaultCategoryRulesSqlite } from "../services/categoryFilter.js";
 
 const INITIAL_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS products (
@@ -13,6 +15,10 @@ CREATE TABLE IF NOT EXISTS products (
   currency TEXT NOT NULL DEFAULT 'MXN',
   priority TEXT NOT NULL DEFAULT 'standard',
   is_active INTEGER NOT NULL DEFAULT 1,
+  is_pinned INTEGER NOT NULL DEFAULT 0,
+  last_checked_at TEXT,
+  last_price_change_at TEXT,
+  last_seen_unchanged_at TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -30,6 +36,8 @@ CREATE TABLE IF NOT EXISTS price_history (
   promo_price_centavos INTEGER,
   promo_label TEXT,
   stock_status TEXT NOT NULL,
+  seller_name TEXT,
+  weekly_credit_centavos INTEGER,
   branch_pickup_json TEXT,
   captured_at TEXT NOT NULL,
   FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
@@ -102,10 +110,26 @@ CREATE INDEX IF NOT EXISTS idx_category_watches_store
   ON category_watches (store_slug);
 CREATE INDEX IF NOT EXISTS idx_category_watches_active
   ON category_watches (is_active);
+
+CREATE TABLE IF NOT EXISTS category_rules (
+  id TEXT PRIMARY KEY NOT NULL,
+  mode TEXT NOT NULL CHECK (mode IN ('allow', 'avoid')),
+  match_type TEXT NOT NULL CHECK (match_type IN ('category', 'keyword', 'url_pattern')),
+  pattern TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_category_rules_mode_enabled
+  ON category_rules (mode, enabled);
 `;
 
 export function initializeDatabase(): void {
+  configureSqlitePragmas(sqlite);
   sqlite.exec(INITIAL_SCHEMA_SQL);
+  ensureMilestone2Schema(sqlite);
+  ensureDefaultCategoryRulesSqlite(sqlite);
 }
 
 const isDirectExecution =

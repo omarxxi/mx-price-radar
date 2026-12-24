@@ -141,3 +141,46 @@ export const DealEventSchema = z.object({
   notifiedChannels: z.array(AlertChannelSchema),
   createdAt: z.string().datetime(),
 });
+
+export const CategoryRuleModeSchema = z.enum(["allow", "avoid"]);
+
+export const CategoryRuleMatchTypeSchema = z.enum(["category", "keyword", "url_pattern"]);
+
+export const CategoryRuleSchema = z.object({
+  id: z.string().min(1),
+  mode: CategoryRuleModeSchema,
+  matchType: CategoryRuleMatchTypeSchema,
+  pattern: z.string().min(1),
+  enabled: z.boolean().default(true),
+  createdAt: z.string().datetime(),
+  updatedAt: z.string().datetime(),
+});
+
+export const CreateCategoryRuleInputSchema = z.object({
+  mode: CategoryRuleModeSchema,
+  matchType: CategoryRuleMatchTypeSchema,
+  pattern: z.string().trim().min(1),
+  enabled: z.boolean().optional(),
+});
+
+export const UpdateCategoryRuleInputSchema = z.object({
+  mode: CategoryRuleModeSchema.optional(),
+  matchType: CategoryRuleMatchTypeSchema.optional(),
+  pattern: z.string().trim().min(1).optional(),
+  enabled: z.boolean().optional(),
+});
+
+export const CategoryFilterInputSchema = z.object({
+  title: z.string().min(1),
+  category: z.string().nullable().optional(),
+  url: z.string().nullable().optional(),
+  isPinned: z.boolean().optional(),
+});
+
+export const CategoryFilterDecisionSchema = z.object({
+  allowed: z.boolean(),
+  matchedRuleId: z.string().min(1).optional(),
+  matchedRule: CategoryRuleSchema.optional(),
+  reason: z.string().min(1),
+});
+
