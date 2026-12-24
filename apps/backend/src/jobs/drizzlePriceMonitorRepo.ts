@@ -3,9 +3,10 @@ import { desc, eq } from "drizzle-orm";
 import { db } from "../db/client.ts";
 import { dealEvents, priceHistory, products } from "../db/schema.ts";
 import type { ScraperStoreSlug } from "../scrapers/types.ts";
-import type {
-  MonitoredProductRecord,
-  PriceMonitorRepository,
+import {
+  normalizeProductPriority,
+  type MonitoredProductRecord,
+  type PriceMonitorRepository,
 } from "./priceMonitor.ts";
 
 export function createDrizzlePriceMonitorRepository(): PriceMonitorRepository {
@@ -23,7 +24,7 @@ export function createDrizzlePriceMonitorRepository(): PriceMonitorRepository {
         title: row.title,
         category: row.category,
         imageUrl: row.imageUrl,
-        priority: row.priority === "high" ? "high" : "standard",
+        priority: normalizeProductPriority(row.priority),
       }));
     },
 

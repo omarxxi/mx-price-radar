@@ -9,6 +9,7 @@ import {
   computeRandomJitterMs,
   getCdmxScheduleSummary,
   isHighPriorityElectronics,
+  normalizeProductPriority,
   runPriceMonitorBatch,
   type MonitoredProductRecord,
   type PriceMonitorRepository,
@@ -199,5 +200,14 @@ describe("priceMonitor dual-tier cron job", () => {
     assert.equal(daytime.nextRun.cronExpression, "0 8-23 * * *");
     assert.equal(daytime.nextRun.tier, "all");
     assert.equal(daytime.nextRun.inMinutes, 45);
+  });
+
+  it("normalizeProductPriority narrows 'all' and unknown values to 'standard'", () => {
+    assert.equal(normalizeProductPriority("high"), "high");
+    assert.equal(normalizeProductPriority("standard"), "standard");
+    assert.equal(normalizeProductPriority("all"), "standard");
+    assert.equal(normalizeProductPriority("urgent"), "standard");
+    assert.equal(normalizeProductPriority(null), "standard");
+    assert.equal(normalizeProductPriority(undefined), "standard");
   });
 });

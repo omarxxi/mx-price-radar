@@ -11,8 +11,13 @@ import {
   getStoreDisplayName,
 } from "../services/notifier.ts";
 
-export type MonitorPriorityTier = "high" | "standard" | "all";
+export type ProductPriority = "high" | "standard";
+export type MonitorPriorityTier = ProductPriority | "all";
 export type CdmxWindowId = "midnight" | "early_morning" | "daytime";
+
+export function normalizeProductPriority(priority: string | null | undefined): ProductPriority {
+  return priority === "high" ? "high" : "standard";
+}
 
 export const CDMX_TIMEZONE = "America/Mexico_City";
 export const HIGH_PRIORITY_CRON_DEFAULT = "*/15 0-2 * * *";
@@ -106,7 +111,7 @@ export interface MonitoredProductRecord {
   title: string;
   category: string | null;
   imageUrl: string | null;
-  priority: "high" | "standard";
+  priority: ProductPriority;
 }
 
 export interface PriceMonitorRepository {
