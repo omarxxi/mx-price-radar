@@ -77,6 +77,10 @@ export interface TrackedProductItem {
   currency: string;
   priority: "high" | "standard";
   isActive: boolean;
+  isPinned?: boolean;
+  lastCheckedAt?: string | null;
+  lastPriceChangeAt?: string | null;
+  lastSeenUnchangedAt?: string | null;
   createdAt: string;
   updatedAt: string;
   latestPrice: LatestPriceSnapshot | null;
@@ -253,3 +257,24 @@ export interface TimelineAnalysis {
   allTimeLowPoint: TimelineChartPoint | null;
   maxCentavos: number;
 }
+
+export type CategoryRuleMode = "allow" | "avoid";
+export type CategoryRuleMatchType = "category" | "keyword" | "url_pattern";
+
+export interface CategoryRule {
+  id: string;
+  mode: CategoryRuleMode;
+  matchType: CategoryRuleMatchType;
+  pattern: string;
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CategoryFilterDecision {
+  allowed: boolean;
+  matchedRuleId?: string;
+  matchedRule?: CategoryRule;
+  reason: string;
+}
+

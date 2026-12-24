@@ -1,6 +1,10 @@
 import type {
   AlertChannel,
   AlertRuleItem,
+  CategoryFilterDecision,
+  CategoryRule,
+  CategoryRuleMatchType,
+  CategoryRuleMode,
   CategoryWatchItem,
   CheckNowResponse,
   DealFeedItem,
@@ -132,3 +136,68 @@ export async function checkProductNow(productId: string): Promise<CheckNowRespon
     },
   );
 }
+
+export async function fetchCategoryRules(): Promise<CategoryRule[]> {
+  const data = await requestJson<{ rules: CategoryRule[] }>("/api/category-rules");
+  return data.rules;
+}
+
+export async function createCategoryRule(input: {
+  mode: CategoryRuleMode;
+  matchType: CategoryRuleMatchType;
+  pattern: string;
+  enabled?: boolean;
+}): Promise<CategoryRule> {
+  const data = await requestJson<{ rule: CategoryRule }>("/api/category-rules", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+  return data.rule;
+}
+
+export async function updateCategoryRule(
+  id: string,
+  patch: {
+    mode?: CategoryRuleMode;
+    matchType?: CategoryRuleMatchType;
+    pattern?: string;
+    enabled?: boolean;
+  },
+): Promise<CategoryRule> {
+  const data = await requestJson<{ rule: CategoryRule }>(
+    `/api/category-rules/${encodeURIComponent(id)}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    },
+  );
+  return data.rule;
+}
+
+export async function deleteCategoryRule(id: string): Promise<void> {
+  await requestJson<{ ok: boolean }>(`/api/category-rules/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}
+
+export async function evaluateCategoryRulesApi(input: {
+  title: string;
+  category?: string | null;
+  url?: string | null;
+}): Promise<CategoryFilterDecision> {
+  return requestJson<CategoryFilterDecision>("/api/category-rules/evaluate", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function resetCategoryRulesDefaults(): Promise<CategoryRule[]> {
+  const data = await requestJson<{ ok: boolean; rules: CategoryRule[] }>(
+    "/api/category-rules/reset-defaults",
+    {
+      method: "POST",
+    },
+  );
+  return data.rules;
+}
+

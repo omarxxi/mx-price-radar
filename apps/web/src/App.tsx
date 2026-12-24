@@ -15,20 +15,37 @@ import {
   API_BASE_URL,
   checkProductNow,
   createAlertRule,
+  createCategoryRule,
   createCategoryWatch,
+  deleteCategoryRule,
   deleteCategoryWatch,
+  evaluateCategoryRulesApi,
   fetchAlertRules,
+  fetchCategoryRules,
   fetchCategoryWatches,
   fetchDeals,
   fetchProductHistory,
   fetchProducts,
   fetchScraperHealth,
+  resetCategoryRulesDefaults,
   sendTestAlert,
   trackProductUrl,
+  updateCategoryRule,
 } from "./lib/api.ts";
+import {
+  addCategoryRuleItem,
+  buildDefaultCategoryRules,
+  evaluateCategoryRules,
+  removeCategoryRuleItem,
+  toggleCategoryRuleItem,
+} from "./lib/categoryRules.ts";
 import type {
   AlertChannel,
   AlertRuleItem,
+  CategoryFilterDecision,
+  CategoryRule,
+  CategoryRuleMatchType,
+  CategoryRuleMode,
   CategoryWatchItem,
   DealFeedItem,
   DealFilters,
@@ -44,6 +61,7 @@ import type {
 type DashboardTab = "radar" | "settings";
 
 const LOCAL_WATCHES_KEY = "mx-price-radar:category-watches";
+const LOCAL_CATEGORY_RULES_KEY = "mx-price-radar:category-rules";
 
 function loadLocalWatches(): CategoryWatchItem[] {
   try {
@@ -53,6 +71,25 @@ function loadLocalWatches(): CategoryWatchItem[] {
     return Array.isArray(parsed) ? (parsed as CategoryWatchItem[]) : FALLBACK_WATCHES;
   } catch {
     return FALLBACK_WATCHES;
+  }
+}
+
+function loadLocalCategoryRules(): CategoryRule[] {
+  try {
+    const raw = window.localStorage.getItem(LOCAL_CATEGORY_RULES_KEY);
+    if (!raw) return buildDefaultCategoryRules();
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? (parsed as CategoryRule[]) : buildDefaultCategoryRules();
+  } catch {
+    return buildDefaultCategoryRules();
+  }
+}
+
+function saveLocalCategoryRules(rules: CategoryRule[]): void {
+  try {
+    window.localStorage.setItem(LOCAL_CATEGORY_RULES_KEY, JSON.stringify(rules));
+  } catch {
+    // Ignore storage quota errors
   }
 }
 
@@ -66,6 +103,7 @@ export function App() {
   const [alertRules, setAlertRules] = useState<AlertRuleItem[]>([]);
   const [health, setHealth] = useState<ScraperHealthResponse>(FALLBACK_HEALTH);
   const [watches, setWatches] = useState<CategoryWatchItem[]>(() => loadLocalWatches());
+  const [categoryRules, setCategoryRules] = useState<CategoryRule[]>(() => loadLocalCategoryRules());
 
   const [filters, setFilters] = useState<DealFilters>({
     store: "all",
@@ -82,13 +120,15 @@ export function App() {
   const loadDashboardData = useCallback(async () => {
     setLoading(true);
     try {
-      const [liveProducts, liveDeals, liveRules, liveHealth, liveWatches] = await Promise.all([
-        fetchProducts(),
-        fetchDeals(60),
-        fetchAlertRules(),
-        fetchScraperHealth(),
-        fetchCategoryWatches(),
-      ]);
+      const [liveProducts, liveDeals, liveRules, liveHealth, liveWatches, liveCategoryRules] =
+        await Promise.all([
+          fetchProducts(),
+          fetchDeals(60),
+          fetchAlertRules(),
+          fetchScraperHealth(),
+          fetchCategoryWatches(),
+          fetchCategoryRules(),
+        ]);
 
       setOnline(true);
       setProducts(liveProducts);
@@ -96,6 +136,7 @@ export function App() {
       setAlertRules(liveRules);
       setHealth(liveHealth);
       setWatches(liveWatches);
+      setCategoryRules(liveCategoryRules);
     } catch {
       // Backend offline: stay responsive with rich MXN demo fixtures
       setOnline(false);
@@ -251,6 +292,83 @@ export function App() {
     [online],
   );
 
+  const handleAddCategoryRule = useCallback(
+    async (input: {
+      mode: CategoryRuleMode;
+      matchType: CategoryRuleMatchType;
+      pattern: string;
+    }) => {
+      if (online) {
+        const created = await createCategoryRule(input);
+        setCategoryRules((prev) => [created, ...prev]);
+        return;
+      }
+      setCategoryRules((prev) => {
+        const next = addCategoryRuleItem(prev, input);
+        saveLocalCategoryRules(next);
+        return next;
+      });
+    },
+    [online],
+  );
+
+  const handleToggleCategoryRule = useCallback(
+    async (id: string, enabled: boolean) => {
+      if (online) {
+        const updated = await updateCategoryRule(id, { enabled });
+        setCategoryRules((prev) => prev.map((r) => (r.id === id ? updated : r)));
+        return;
+      }
+      setCategoryRules((prev) => {
+        const next = toggleCategoryRuleItem(prev, id, enabled);
+        saveLocalCategoryRules(next);
+        return next;
+      });
+    },
+    [online],
+  );
+
+  const handleDeleteCategoryRule = useCallback(
+    async (id: string) => {
+      if (online) {
+        await deleteCategoryRule(id);
+        setCategoryRules((prev) => prev.filter((r) => r.id !== id));
+        return;
+      }
+      setCategoryRules((prev) => {
+        const next = removeCategoryRuleItem(prev, id);
+        saveLocalCategoryRules(next);
+        return next;
+      });
+    },
+    [online],
+  );
+
+  const handleResetCategoryRules = useCallback(async () => {
+    if (online) {
+      const reset = await resetCategoryRulesDefaults();
+      setCategoryRules(reset);
+      return;
+    }
+    const defaults = buildDefaultCategoryRules();
+    saveLocalCategoryRules(defaults);
+    setCategoryRules(defaults);
+  }, [online]);
+
+  const handleEvaluateCategoryRules = useCallback(
+    async (input: {
+      title: string;
+      category?: string | null;
+      url?: string | null;
+    }): Promise<CategoryFilterDecision> => {
+      if (online) {
+        return evaluateCategoryRulesApi(input);
+      }
+      return evaluateCategoryRules(input, categoryRules, { explicitTest: true });
+    },
+    [online, categoryRules],
+  );
+
   const selectedProduct = selectedProductId
     ? products.find((p) => p.id === selectedProductId) ?? null
     : null;
@@ -351,10 +469,16 @@ export function App() {
           <SettingsTab
             health={health}
             watches={watches}
+            categoryRules={categoryRules}
             online={online}
             onTestAlert={handleTestAlert}
             onAddWatch={handleAddWatch}
             onDeleteWatch={handleDeleteWatch}
+            onAddCategoryRule={handleAddCategoryRule}
+            onToggleCategoryRule={handleToggleCategoryRule}
+            onDeleteCategoryRule={handleDeleteCategoryRule}
+            onResetCategoryRules={handleResetCategoryRules}
+            onEvaluateCategoryRules={handleEvaluateCategoryRules}
           />
         )}
       </main>

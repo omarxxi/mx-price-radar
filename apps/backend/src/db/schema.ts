@@ -14,6 +14,10 @@ export const products = sqliteTable(
     currency: text("currency").notNull().default("MXN"),
     priority: text("priority").notNull().default("standard"),
     isActive: integer("is_active", { mode: "boolean" }).notNull().default(true),
+    isPinned: integer("is_pinned", { mode: "boolean" }).notNull().default(false),
+    lastCheckedAt: text("last_checked_at"),
+    lastPriceChangeAt: text("last_price_change_at"),
+    lastSeenUnchangedAt: text("last_seen_unchanged_at"),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
   },
@@ -37,6 +41,8 @@ export const priceHistory = sqliteTable(
     promoPriceCentavos: integer("promo_price_centavos"),
     promoLabel: text("promo_label"),
     stockStatus: text("stock_status").notNull(),
+    sellerName: text("seller_name"),
+    weeklyCreditCentavos: integer("weekly_credit_centavos"),
     /** JSON-serialized BranchPickupAvailability when exposed by store */
     branchPickupJson: text("branch_pickup_json"),
     capturedAt: text("captured_at").notNull(),
@@ -120,3 +126,20 @@ export const categoryWatches = sqliteTable(
     index("idx_category_watches_active").on(table.isActive),
   ],
 );
+
+export const categoryRules = sqliteTable(
+  "category_rules",
+  {
+    id: text("id").primaryKey(),
+    mode: text("mode").notNull(),
+    matchType: text("match_type").notNull(),
+    pattern: text("pattern").notNull(),
+    enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    index("idx_category_rules_mode_enabled").on(table.mode, table.enabled),
+  ],
+);
+
