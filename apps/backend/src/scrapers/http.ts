@@ -1,4 +1,10 @@
-import type { BrowserRenderer, HttpFetcher, HttpResponse, ScraperContext } from "./types.ts";
+import type {
+  BrowserRenderResult,
+  BrowserRenderer,
+  HttpFetcher,
+  HttpResponse,
+  ScraperContext,
+} from "./types.ts";
 
 export const REALISTIC_BROWSER_HEADERS: Record<string, string> = {
   "User-Agent":
@@ -23,6 +29,35 @@ export const JSON_API_HEADERS: Record<string, string> = {
   Accept: "application/json, text/plain, */*",
   "Accept-Language": "es-MX,es;q=0.9",
 };
+
+const BLOCK_MARKERS: ReadonlyArray<string> = [
+  "errors.edgesuite.net",
+  "reference #18.",
+  "<title>access denied</title>",
+  "access denied",
+  "akamai",
+  "cf-browser-verification",
+  "just a moment...",
+  "enable javascript and cookies to continue",
+  "px-captcha",
+];
+
+export class BlockedResponseError extends Error {
+  public readonly httpStatus: number | null;
+  public readonly usedPlaywright: boolean;
+  public readonly marker: string | null;
+
+  public constructor(
+    message: string,
+    details: { httpStatus: number | null; usedPlaywright: boolean; marker: string | null },
+  ) {
+    super(message);
+    this.name = "BlockedResponseError";
+    this.httpStatus = details.httpStatus;
+    this.usedPlaywright = details.usedPlaywright;
+    this.marker = details.marker;
+  }
+}
 
 export class NativeHttpFetcher implements HttpFetcher {
   public async fetch(
@@ -55,6 +90,14 @@ export class PlaywrightStealthRenderer implements BrowserRenderer {
     url: string,
     headers: Record<string, string> = REALISTIC_BROWSER_HEADERS,
   ): Promise<string> {
+    const result = await this.renderWithStatus(url, headers);
+    return result.html;
+  }
+
+  public async renderWithStatus(
+    url: string,
+    headers: Record<string, string> = REALISTIC_BROWSER_HEADERS,
+  ): Promise<BrowserRenderResult> {
     const playwrightModuleName = "playwright";
     const playwright = (await import(playwrightModuleName)) as {
       chromium: {
@@ -68,7 +111,10 @@ export class PlaywrightStealthRenderer implements BrowserRenderer {
           }) => Promise<{
             addInitScript: (script: string) => Promise<void>;
             newPage: () => Promise<{
-              goto: (targetUrl: string, opts: { waitUntil: string; timeout: number }) => Promise<void>;
+              goto: (
+                targetUrl: string,
+                opts: { waitUntil: string; timeout: number },
+              ) => Promise<{ status: () => number } | null>;
               content: () => Promise<string>;
             }>;
             close: () => Promise<void>;
@@ -101,29 +147,44 @@ export class PlaywrightStealthRenderer implements BrowserRenderer {
       );
 
       const page = await context.newPage();
-      await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30_000 });
+      const navResponse = await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30_000 });
       const html = await page.content();
+      const status = navResponse ? navResponse.status() : null;
       await context.close();
-      return html;
+      return { html, status };
     } finally {
       await browser.close();
     }
   }
 }
 
-export function isBlockedResponse(status: number, body: string): boolean {
+export async function renderViaBrowser(
+  browser: BrowserRenderer,
+  url: string,
+  headers?: Record<string, string>,
+): Promise<BrowserRenderResult> {
+  if (typeof browser.renderWithStatus === "function") {
+    return browser.renderWithStatus(url, headers);
+  }
+  const html = await browser.renderHtml(url, headers);
+  return { html, status: null };
+}
+
+export function detectBlockMarker(body: string): string | null {
+  const lower = body.toLowerCase();
+  for (const marker of BLOCK_MARKERS) {
+    if (lower.includes(marker)) {
+      return marker;
+    }
+  }
+  return null;
+}
+
+export function isBlockedResponse(status: number | null, body: string): boolean {
   if (status === 403 || status === 429 || status === 503) {
     return true;
   }
-  const lower = body.toLowerCase();
-  return (
-    lower.includes("access denied") ||
-    lower.includes("akamai") ||
-    lower.includes("cf-browser-verification") ||
-    lower.includes("just a moment...") ||
-    lower.includes("enable javascript and cookies to continue") ||
-    lower.includes("px-captcha")
-  );
+  return detectBlockMarker(body) !== null;
 }
 
 export function createDefaultScraperContext(): ScraperContext {

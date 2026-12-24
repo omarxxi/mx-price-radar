@@ -93,8 +93,14 @@ export interface HttpFetcher {
   fetch(url: string, headers?: Record<string, string>): Promise<HttpResponse>;
 }
 
+export interface BrowserRenderResult {
+  html: string;
+  status: number | null;
+}
+
 export interface BrowserRenderer {
   renderHtml(url: string, headers?: Record<string, string>): Promise<string>;
+  renderWithStatus?(url: string, headers?: Record<string, string>): Promise<BrowserRenderResult>;
 }
 
 export interface ScraperContext {

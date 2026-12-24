@@ -1,9 +1,16 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { NativeHttpFetcher, PlaywrightStealthRenderer } from "../scrapers/http.ts";
+import {
+  BlockedResponseError,
+  NativeHttpFetcher,
+  PlaywrightStealthRenderer,
+  isBlockedResponse,
+  renderViaBrowser,
+} from "../scrapers/http.ts";
 import { createDefaultScraperRegistry } from "../scrapers/registry.ts";
 import type {
+  BrowserRenderResult,
   BrowserRenderer,
   ExtractionMethod,
   HttpFetcher,
@@ -110,6 +117,10 @@ function isBlockedMessage(message: string, httpStatus: number | null): boolean {
     httpStatus === 429 ||
     httpStatus === 503 ||
     lower.includes("akamai") ||
+    lower.includes("errors.edgesuite.net") ||
+    lower.includes("reference #18.") ||
+    lower.includes("access denied") ||
+    lower.includes("waf") ||
     lower.includes("captcha")
   );
 }
@@ -129,12 +140,16 @@ export async function runLiveSmokeTest(
 
   for (const url of urls) {
     let lastHttpStatus: number | null = null;
+    let lastHttpBody: string | null = null;
+    let lastBrowserStatus: number | null = null;
+    let lastBrowserBody: string | null = null;
     let attemptedPlaywright = false;
 
     const spyHttp: HttpFetcher = {
       async fetch(targetUrl: string, headers?: Record<string, string>): Promise<HttpResponse> {
         const res = await baseHttp.fetch(targetUrl, headers);
         lastHttpStatus = res.status;
+        lastHttpBody = res.body;
         return res;
       },
     };
@@ -143,7 +158,20 @@ export async function runLiveSmokeTest(
       ? {
           async renderHtml(targetUrl: string, headers?: Record<string, string>): Promise<string> {
             attemptedPlaywright = true;
-            return baseBrowser.renderHtml(targetUrl, headers);
+            const rendered = await renderViaBrowser(baseBrowser, targetUrl, headers);
+            lastBrowserStatus = rendered.status;
+            lastBrowserBody = rendered.html;
+            return rendered.html;
+          },
+          async renderWithStatus(
+            targetUrl: string,
+            headers?: Record<string, string>,
+          ): Promise<BrowserRenderResult> {
+            attemptedPlaywright = true;
+            const rendered = await renderViaBrowser(baseBrowser, targetUrl, headers);
+            lastBrowserStatus = rendered.status;
+            lastBrowserBody = rendered.html;
+            return rendered;
           },
         }
       : undefined;
@@ -161,7 +189,7 @@ export async function runLiveSmokeTest(
       const durationMs = Date.now() - startedAt;
       const rawMethod = scraped.extractionMeta?.method ?? "none";
       const usedPlaywright = scraped.extractionMeta?.usedPlaywright ?? attemptedPlaywright;
-      const httpStatus = scraped.extractionMeta?.httpStatus ?? lastHttpStatus;
+      const httpStatus = scraped.extractionMeta?.httpStatus ?? lastBrowserStatus ?? lastHttpStatus;
       const methodLabel = inferMethodLabel(rawMethod, usedPlaywright);
       const pickupText = formatPickup(scraped.branchPickup);
 
@@ -197,10 +225,19 @@ export async function runLiveSmokeTest(
       const durationMs = Date.now() - startedAt;
       const message = error instanceof Error ? error.message : String(error);
       const statusFromMsg = message.match(/HTTP\s+(\d{3})/i)?.[1];
-      const httpStatus =
-        lastHttpStatus ?? (statusFromMsg ? Number.parseInt(statusFromMsg, 10) : null);
-      const blocked = isBlockedMessage(message, httpStatus);
-      const rawMethod: ExtractionMethod | "none" = attemptedPlaywright
+      const parsedStatus = statusFromMsg ? Number.parseInt(statusFromMsg, 10) : null;
+      const isBlockedErr = error instanceof BlockedResponseError;
+      const httpStatus = isBlockedErr
+        ? (error.httpStatus ?? lastBrowserStatus ?? parsedStatus ?? lastHttpStatus)
+        : (lastBrowserStatus ?? parsedStatus ?? lastHttpStatus);
+      const usedPlaywright = isBlockedErr
+        ? error.usedPlaywright || attemptedPlaywright
+        : attemptedPlaywright;
+      const blocked =
+        isBlockedErr ||
+        isBlockedMessage(message, httpStatus) ||
+        isBlockedResponse(httpStatus, lastBrowserBody ?? lastHttpBody ?? "");
+      const rawMethod: ExtractionMethod | "none" = usedPlaywright
         ? "playwright_fallback"
         : "none";
 
@@ -210,9 +247,9 @@ export async function runLiveSmokeTest(
         adapterName: adapter.displayName,
         status: blocked ? "blocked" : "error",
         httpStatus,
-        method: inferMethodLabel(rawMethod, attemptedPlaywright),
+        method: inferMethodLabel(rawMethod, usedPlaywright),
         rawMethod,
-        usedPlaywright: attemptedPlaywright,
+        usedPlaywright,
         title: null,
         listPriceMXN: null,
         listPriceCentavos: null,

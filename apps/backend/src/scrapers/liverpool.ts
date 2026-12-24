@@ -1,7 +1,10 @@
 import {
+  BlockedResponseError,
   REALISTIC_BROWSER_HEADERS,
   createDefaultScraperContext,
+  detectBlockMarker,
   isBlockedResponse,
+  renderViaBrowser,
 } from "./http.ts";
 import {
   extractBrandName,
@@ -77,15 +80,42 @@ export class LiverpoolAdapter implements StoreAdapter {
     let html: string;
     let usedPlaywright = false;
     const response = await this.ctx.http.fetch(targetUrl, REALISTIC_BROWSER_HEADERS);
+    let effectiveHttpStatus: number = response.status;
 
     if (isBlockedResponse(response.status, response.body)) {
       if (!this.ctx.browser) {
-        throw new Error(
+        throw new BlockedResponseError(
           `LiverpoolAdapter blocked (HTTP ${response.status}) and no Playwright fallback configured`,
+          {
+            httpStatus: response.status,
+            usedPlaywright: false,
+            marker: detectBlockMarker(response.body),
+          },
         );
       }
-      html = await this.ctx.browser.renderHtml(targetUrl, REALISTIC_BROWSER_HEADERS);
+      const rendered = await renderViaBrowser(
+        this.ctx.browser,
+        targetUrl,
+        REALISTIC_BROWSER_HEADERS,
+      );
       usedPlaywright = true;
+      if (isBlockedResponse(rendered.status, rendered.html)) {
+        const blockedStatus =
+          rendered.status ??
+          (response.status === 403 || response.status === 429 || response.status === 503
+            ? response.status
+            : 403);
+        throw new BlockedResponseError(
+          `LiverpoolAdapter blocked by Akamai/WAF after Playwright fallback (HTTP ${blockedStatus})`,
+          {
+            httpStatus: blockedStatus,
+            usedPlaywright: true,
+            marker: detectBlockMarker(rendered.html),
+          },
+        );
+      }
+      html = rendered.html;
+      effectiveHttpStatus = rendered.status ?? response.status;
     } else if (response.status >= 400) {
       throw new Error(`LiverpoolAdapter failed to fetch ${targetUrl} (HTTP ${response.status})`);
     } else {
@@ -98,7 +128,7 @@ export class LiverpoolAdapter implements StoreAdapter {
         ...parsed,
         extractionMeta: {
           method: usedPlaywright ? "playwright_fallback" : (parsed.extractionMeta?.method ?? "next_data"),
-          httpStatus: response.status,
+          httpStatus: effectiveHttpStatus,
           usedPlaywright,
           blocked: false,
         },
@@ -106,13 +136,31 @@ export class LiverpoolAdapter implements StoreAdapter {
     } catch (error) {
       // Retry via Playwright if static HTML lacked __NEXT_DATA__ and JSON-LD
       if (this.ctx.browser && !isBlockedResponse(response.status, response.body)) {
-        const rendered = await this.ctx.browser.renderHtml(targetUrl, REALISTIC_BROWSER_HEADERS);
-        const parsed = this.parseHtml(rendered, targetUrl);
+        const rendered = await renderViaBrowser(
+          this.ctx.browser,
+          targetUrl,
+          REALISTIC_BROWSER_HEADERS,
+        );
+        if (isBlockedResponse(rendered.status, rendered.html)) {
+          const blockedStatus =
+            rendered.status === 403 || rendered.status === 429 || rendered.status === 503
+              ? rendered.status
+              : (rendered.status ?? 403);
+          throw new BlockedResponseError(
+            `LiverpoolAdapter blocked by Akamai/WAF during Playwright fallback (HTTP ${blockedStatus})`,
+            {
+              httpStatus: blockedStatus,
+              usedPlaywright: true,
+              marker: detectBlockMarker(rendered.html),
+            },
+          );
+        }
+        const parsed = this.parseHtml(rendered.html, targetUrl);
         return {
           ...parsed,
           extractionMeta: {
             method: "playwright_fallback",
-            httpStatus: response.status,
+            httpStatus: rendered.status ?? response.status,
             usedPlaywright: true,
             blocked: false,
           },
