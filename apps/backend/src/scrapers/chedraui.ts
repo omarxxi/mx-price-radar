@@ -256,18 +256,16 @@ export class ChedrauiAdapter implements StoreAdapter {
       return null;
     }
 
-    const metadata: BranchPickupMetadata = {
-      available: pickup?.available ?? true,
-    };
     const branchName = pickup?.storeName ?? sellerName;
     const postalCode = pickup?.postalCode ?? postalCodeFromUrl;
-    if (pickup?.storeId) metadata.branchId = pickup.storeId;
-    if (branchName) metadata.branchName = branchName;
-    if (postalCode) metadata.postalCode = postalCode;
-    if (pickup?.city) metadata.city = pickup.city;
-    if (pickup?.estimatedPickup) metadata.estimatedPickup = pickup.estimatedPickup;
-
-    return metadata;
+    return {
+      available: pickup?.available ?? true,
+      ...(pickup?.storeId ? { branchId: pickup.storeId } : {}),
+      ...(branchName !== undefined && branchName.length > 0 ? { branchName } : {}),
+      ...(postalCode !== undefined && postalCode.length > 0 ? { postalCode } : {}),
+      ...(pickup?.city ? { city: pickup.city } : {}),
+      ...(pickup?.estimatedPickup ? { estimatedPickup: pickup.estimatedPickup } : {}),
+    };
   }
 
   private extractVtexSlug(rawUrl: string): string | null {
