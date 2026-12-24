@@ -21,7 +21,7 @@ describe("liveSmokeTest", () => {
     const elektraUrl = "https://www.elektra.mx/consola-nintendo-switch-oled-1500459122/p";
     const elektraApi =
       "https://www.elektra.mx/api/catalog_system/pub/products/search/consola-nintendo-switch-oled-1500459122/p";
-    const liverpoolUrl = "https://www.liverpool.mx/tienda/pdp/tv/1154829301";
+    const liverpoolUrl = "https://www.liverpool.com.mx/tienda/pdp/tv/1154829301";
 
     const mockHttp: HttpFetcher = {
       async fetch(url: string) {

@@ -104,7 +104,7 @@ describe("Extension PDP extractor (4 Mexican stores)", () => {
   });
 
   it("extracts Liverpool __NEXT_DATA__ prices and Click & Collect text", () => {
-    const url = "https://www.liverpool.mx/tienda/pdp/pantalla-lg-oled-55-c4/1154829301";
+    const url = "https://www.liverpool.com.mx/tienda/pdp/pantalla-lg-oled-55-c4/1154829301";
     const html = `
       <html><head>
         <script id="__NEXT_DATA__" type="application/json">
@@ -258,6 +258,7 @@ describe("MV3 dist bundle & CSP verification", () => {
     for (const host of [
       "*://*.elektra.mx/*",
       "*://*.chedraui.com.mx/*",
+      "*://*.liverpool.com.mx/*",
       "*://*.liverpool.mx/*",
       "*://*.elpalaciodehierro.com/*",
       "http://localhost:3001/*",

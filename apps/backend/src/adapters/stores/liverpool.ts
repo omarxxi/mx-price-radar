@@ -4,7 +4,12 @@ import { BaseStoreAdapter } from "../base.js";
 export class LiverpoolAdapter extends BaseStoreAdapter {
   public readonly slug: StoreSlug = "liverpool";
   public readonly displayName = "Liverpool México";
-  public readonly supportedHosts = ["liverpool.com.mx", "www.liverpool.com.mx"] as const;
+  public readonly supportedHosts = [
+    "www.liverpool.com.mx",
+    "liverpool.com.mx",
+    "www.liverpool.mx",
+    "liverpool.mx",
+  ] as const;
 
   public extractSku(url: string): string | null {
     const match = url.match(/\/pdp\/[^/]+\/(\d+)/i) ?? url.match(/(\d{8,12})(?:[/?#]|$)/);

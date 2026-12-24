@@ -259,11 +259,11 @@ export class ChedrauiAdapter implements StoreAdapter {
     const metadata: BranchPickupMetadata = {
       available: pickup?.available ?? true,
     };
+    const branchName = pickup?.storeName ?? sellerName;
+    const postalCode = pickup?.postalCode ?? postalCodeFromUrl;
     if (pickup?.storeId) metadata.branchId = pickup.storeId;
-    if (pickup?.storeName ?? sellerName) metadata.branchName = pickup?.storeName ?? sellerName;
-    if (pickup?.postalCode ?? postalCodeFromUrl) {
-      metadata.postalCode = pickup?.postalCode ?? postalCodeFromUrl;
-    }
+    if (branchName) metadata.branchName = branchName;
+    if (postalCode) metadata.postalCode = postalCode;
     if (pickup?.city) metadata.city = pickup.city;
     if (pickup?.estimatedPickup) metadata.estimatedPickup = pickup.estimatedPickup;
 

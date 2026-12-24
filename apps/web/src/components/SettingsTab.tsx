@@ -404,7 +404,7 @@ export function SettingsTab({
             type="url"
             value={watchUrl}
             onChange={(e) => setWatchUrl(e.target.value)}
-            placeholder="https://www.liverpool.mx/tienda/pantallas/..."
+            placeholder="https://www.liverpool.com.mx/tienda/pantallas/..."
             className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-100 placeholder-slate-500 outline-none focus:border-emerald-500 md:col-span-3"
           />
 

@@ -43,10 +43,10 @@ export class LiverpoolAdapter implements StoreAdapter {
   public readonly slug = "liverpool" as const;
   public readonly displayName = "Liverpool México";
   private readonly hosts = [
-    "liverpool.mx",
-    "www.liverpool.mx",
-    "liverpool.com.mx",
     "www.liverpool.com.mx",
+    "liverpool.com.mx",
+    "www.liverpool.mx",
+    "liverpool.mx",
   ] as const;
   private readonly ctx: ScraperContext;
 
@@ -58,10 +58,25 @@ export class LiverpoolAdapter implements StoreAdapter {
     return matchesHost(url, this.hosts);
   }
 
+  public normalizeUrl(rawUrl: string): string {
+    try {
+      const parsed = new URL(rawUrl);
+      const host = parsed.hostname.toLowerCase();
+      if (host === "liverpool.mx" || host === "www.liverpool.mx" || host === "liverpool.com.mx") {
+        parsed.hostname = "www.liverpool.com.mx";
+        return parsed.toString();
+      }
+      return rawUrl;
+    } catch {
+      return rawUrl;
+    }
+  }
+
   public async extractProduct(url: string): Promise<ScrapedProduct> {
+    const targetUrl = this.normalizeUrl(url);
     let html: string;
     let usedPlaywright = false;
-    const response = await this.ctx.http.fetch(url, REALISTIC_BROWSER_HEADERS);
+    const response = await this.ctx.http.fetch(targetUrl, REALISTIC_BROWSER_HEADERS);
 
     if (isBlockedResponse(response.status, response.body)) {
       if (!this.ctx.browser) {
@@ -69,16 +84,16 @@ export class LiverpoolAdapter implements StoreAdapter {
           `LiverpoolAdapter blocked (HTTP ${response.status}) and no Playwright fallback configured`,
         );
       }
-      html = await this.ctx.browser.renderHtml(url, REALISTIC_BROWSER_HEADERS);
+      html = await this.ctx.browser.renderHtml(targetUrl, REALISTIC_BROWSER_HEADERS);
       usedPlaywright = true;
     } else if (response.status >= 400) {
-      throw new Error(`LiverpoolAdapter failed to fetch ${url} (HTTP ${response.status})`);
+      throw new Error(`LiverpoolAdapter failed to fetch ${targetUrl} (HTTP ${response.status})`);
     } else {
       html = response.body;
     }
 
     try {
-      const parsed = this.parseHtml(html, url);
+      const parsed = this.parseHtml(html, targetUrl);
       return {
         ...parsed,
         extractionMeta: {
@@ -91,8 +106,8 @@ export class LiverpoolAdapter implements StoreAdapter {
     } catch (error) {
       // Retry via Playwright if static HTML lacked __NEXT_DATA__ and JSON-LD
       if (this.ctx.browser && !isBlockedResponse(response.status, response.body)) {
-        const rendered = await this.ctx.browser.renderHtml(url, REALISTIC_BROWSER_HEADERS);
-        const parsed = this.parseHtml(rendered, url);
+        const rendered = await this.ctx.browser.renderHtml(targetUrl, REALISTIC_BROWSER_HEADERS);
+        const parsed = this.parseHtml(rendered, targetUrl);
         return {
           ...parsed,
           extractionMeta: {
@@ -108,9 +123,10 @@ export class LiverpoolAdapter implements StoreAdapter {
   }
 
   public async searchCategoryDeals(categoryUrl: string): Promise<ScrapedProduct[]> {
-    const response = await this.ctx.http.fetch(categoryUrl, REALISTIC_BROWSER_HEADERS);
+    const targetUrl = this.normalizeUrl(categoryUrl);
+    const response = await this.ctx.http.fetch(targetUrl, REALISTIC_BROWSER_HEADERS);
     const html = isBlockedResponse(response.status, response.body) && this.ctx.browser
-      ? await this.ctx.browser.renderHtml(categoryUrl, REALISTIC_BROWSER_HEADERS)
+      ? await this.ctx.browser.renderHtml(targetUrl, REALISTIC_BROWSER_HEADERS)
       : response.body;
 
     const nextData = extractNextData(html);
@@ -118,14 +134,14 @@ export class LiverpoolAdapter implements StoreAdapter {
       const records = this.findNextDataCategoryRecords(nextData);
       if (records.length > 0) {
         return records
-          .map((record) => this.mapNextProduct(record, categoryUrl, html))
+          .map((record) => this.mapNextProduct(record, targetUrl, html))
           .filter((item) => item.listPriceCentavos > 0);
       }
     }
 
     const ldProducts = findJsonLdProducts(html);
     return ldProducts
-      .map((prod) => this.mapJsonLdProduct(prod, categoryUrl, html))
+      .map((prod) => this.mapJsonLdProduct(prod, targetUrl, html))
       .filter((item): item is ScrapedProduct => item !== null);
   }
 

@@ -4,7 +4,6 @@ import { db } from "../db/client.ts";
 import { dealEvents, priceHistory, products } from "../db/schema.ts";
 import type { ScraperStoreSlug } from "../scrapers/types.ts";
 import type {
-  MonitorPriorityTier,
   MonitoredProductRecord,
   PriceMonitorRepository,
 } from "./priceMonitor.ts";
@@ -17,14 +16,14 @@ export function createDrizzlePriceMonitorRepository(): PriceMonitorRepository {
         .from(products)
         .where(eq(products.isActive, true));
 
-      return rows.map((row) => ({
+      return rows.map((row): MonitoredProductRecord => ({
         id: row.id,
         storeSlug: row.storeSlug as ScraperStoreSlug,
         url: row.url,
         title: row.title,
         category: row.category,
         imageUrl: row.imageUrl,
-        priority: row.priority === "high" ? ("high" as MonitorPriorityTier) : "standard",
+        priority: row.priority === "high" ? "high" : "standard",
       }));
     },
 

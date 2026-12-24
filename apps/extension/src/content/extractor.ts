@@ -9,8 +9,8 @@ import {
 const STORE_HOSTS: ReadonlyArray<readonly [string, ExtensionStoreSlug]> = [
   ["elektra.mx", "elektra"],
   ["chedraui.com.mx", "chedraui"],
-  ["liverpool.mx", "liverpool"],
   ["liverpool.com.mx", "liverpool"],
+  ["liverpool.mx", "liverpool"],
   ["elpalaciodehierro.com", "palacio-de-hierro"],
 ];
 

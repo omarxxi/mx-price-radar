@@ -117,7 +117,7 @@ describe("Mexican Store Adapters", () => {
   });
 
   it("LiverpoolAdapter extracts __NEXT_DATA__ prices and Click & Collect text, with Playwright fallback on 403", async () => {
-    const productUrl = "https://www.liverpool.mx/tienda/pdp/pantalla-lg-oled-55-c4/1154829301";
+    const productUrl = "https://www.liverpool.com.mx/tienda/pdp/pantalla-lg-oled-55-c4/1154829301";
     const htmlFixture = readFixture("liverpool.nextdata.html");
 
     let playwrightInvoked = false;
@@ -139,7 +139,11 @@ describe("Mexican Store Adapters", () => {
     });
 
     assert.equal(adapter.canHandle(productUrl), true);
-    assert.equal(adapter.canHandle("https://www.liverpool.com.mx/tienda/pdp/test/12345678"), true);
+    assert.equal(adapter.canHandle("https://www.liverpool.mx/tienda/pdp/test/12345678"), true);
+    assert.equal(
+      adapter.normalizeUrl("https://www.liverpool.mx/tienda/pdp/test/12345678"),
+      "https://www.liverpool.com.mx/tienda/pdp/test/12345678",
+    );
 
     const product = await adapter.extractProduct(productUrl);
     assert.equal(playwrightInvoked, true);

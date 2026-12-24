@@ -886,7 +886,7 @@ const server = Bun.serve({
             overrides.productTitle ?? 'Pantalla LG OLED evo 55" 4K Smart TV C4 (Alerta de Prueba)',
           productUrl:
             overrides.productUrl ??
-            "https://www.liverpool.mx/tienda/pdp/pantalla-lg-oled-55-c4/1154829301",
+            "https://www.liverpool.com.mx/tienda/pdp/pantalla-lg-oled-55-c4/1154829301",
           imageUrl: overrides.imageUrl !== undefined ? overrides.imageUrl : null,
           flag: overrides.flag ?? "electronics_hot_deal",
           previousAvgCentavos,
