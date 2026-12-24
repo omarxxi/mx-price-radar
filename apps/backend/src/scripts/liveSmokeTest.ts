@@ -307,7 +307,7 @@ if (isDirectExecution) {
         "Example:",
         "  bun run src/scripts/liveSmokeTest.ts \\",
         '    "https://www.elektra.mx/consola-playstation-5-slim/p" \\',
-        '    "https://www.liverpool.mx/tienda/pdp/pantalla-lg-oled-55-c4/1154829301"',
+        '    "https://www.liverpool.com.mx/tienda/pdp/pantalla-lg-oled-55-c4/1154829301"',
       ].join("\n"),
     );
     process.exit(showHelp ? 0 : 1);

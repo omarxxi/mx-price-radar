@@ -1002,7 +1002,7 @@ function render(): void {
                 <input
                   type="url"
                   className="input"
-                  placeholder="https://www.liverpool.mx/..."
+                  placeholder="https://www.liverpool.com.mx/..."
                   value={state.watchUrl}
                   onInput={(e: Event) => {
                     state.watchUrl = (e.target as HTMLInputElement).value;

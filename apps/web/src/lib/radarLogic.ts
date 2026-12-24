@@ -30,8 +30,8 @@ export const STORE_DISPLAY_NAMES: Record<WebStoreSlug, string> = {
 };
 
 const URL_DOMAIN_MAP: ReadonlyArray<readonly [string, WebStoreSlug]> = [
-  ["liverpool.mx", "liverpool"],
   ["liverpool.com.mx", "liverpool"],
+  ["liverpool.mx", "liverpool"],
   ["elpalaciodehierro.com", "palacio-de-hierro"],
   ["elektra.mx", "elektra"],
   ["chedraui.com.mx", "chedraui"],

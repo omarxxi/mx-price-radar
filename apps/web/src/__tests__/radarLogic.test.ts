@@ -112,10 +112,10 @@ describe("apps/web radarLogic", () => {
 
   it("sanitizeHttpsUrl allows only https:// URLs", () => {
     assert.equal(
-      sanitizeHttpsUrl("https://www.liverpool.mx/tienda?s=oled"),
-      "https://www.liverpool.mx/tienda?s=oled",
+      sanitizeHttpsUrl("https://www.liverpool.com.mx/tienda?s=oled"),
+      "https://www.liverpool.com.mx/tienda?s=oled",
     );
-    assert.equal(sanitizeHttpsUrl("http://www.liverpool.mx/tienda"), null);
+    assert.equal(sanitizeHttpsUrl("http://www.liverpool.com.mx/tienda"), null);
     assert.equal(sanitizeHttpsUrl("javascript:alert(1)"), null);
     assert.equal(sanitizeHttpsUrl(""), null);
     assert.equal(sanitizeHttpsUrl(null), null);

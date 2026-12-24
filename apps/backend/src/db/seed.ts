@@ -48,7 +48,7 @@ const seedProducts: SeedProductSpec[] = [
     id: "prod-lg-c4-55",
     storeSlug: "liverpool",
     externalSku: "1154829301",
-    url: "https://www.liverpool.mx/tienda?s=pantalla+lg+oled+55+c4",
+    url: "https://www.liverpool.com.mx/tienda?s=pantalla+lg+oled+55+c4",
     title: 'Pantalla LG OLED evo 55" 4K Smart TV C4 120Hz',
     brand: "LG",
     category: "Pantallas",
@@ -332,7 +332,7 @@ insertWatch.run(
   "liverpool",
   "Pantallas",
   "Liverpool Pantallas OLED / QLED",
-  "https://www.liverpool.mx/tienda?s=pantallas+oled",
+  "https://www.liverpool.com.mx/tienda?s=pantallas+oled",
   minutesAgoIso(18),
   daysAgoIso(20),
 );

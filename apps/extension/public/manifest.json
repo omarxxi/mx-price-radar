@@ -7,8 +7,8 @@
   "host_permissions": [
     "*://*.elektra.mx/*",
     "*://*.chedraui.com.mx/*",
-    "*://*.liverpool.mx/*",
     "*://*.liverpool.com.mx/*",
+    "*://*.liverpool.mx/*",
     "*://*.elpalaciodehierro.com/*",
     "http://localhost:3001/*"
   ],
@@ -35,8 +35,8 @@
       "matches": [
         "*://*.elektra.mx/*",
         "*://*.chedraui.com.mx/*",
-        "*://*.liverpool.mx/*",
         "*://*.liverpool.com.mx/*",
+        "*://*.liverpool.mx/*",
         "*://*.elpalaciodehierro.com/*"
       ],
       "js": ["content.js"],
