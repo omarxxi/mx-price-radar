@@ -120,6 +120,8 @@ function isBlockedMessage(message: string, httpStatus: number | null): boolean {
     lower.includes("errors.edgesuite.net") ||
     lower.includes("reference #18.") ||
     lower.includes("access denied") ||
+    lower.includes("cf-error") ||
+    lower.includes("attention required") ||
     lower.includes("waf") ||
     lower.includes("captcha")
   );

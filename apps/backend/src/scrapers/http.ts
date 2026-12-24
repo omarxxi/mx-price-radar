@@ -36,6 +36,8 @@ const BLOCK_MARKERS: ReadonlyArray<string> = [
   "<title>access denied</title>",
   "access denied",
   "akamai",
+  "cf-error",
+  "attention required",
   "cf-browser-verification",
   "just a moment...",
   "enable javascript and cookies to continue",
