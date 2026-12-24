@@ -13,6 +13,7 @@
     "dev:backend": "npm run dev --workspace=@mx-price-radar/backend",
     "dev:web": "npm run dev --workspace=@mx-price-radar/web",
     "dev:extension": "npm run dev --workspace=@mx-price-radar/extension",
+    "smoke:live": "bun run apps/backend/src/scripts/liveSmokeTest.ts",
     "db:init": "npm run db:init --workspace=@mx-price-radar/backend"
   },
   "devDependencies": {

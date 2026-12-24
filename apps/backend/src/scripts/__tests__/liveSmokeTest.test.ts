@@ -66,4 +66,56 @@ describe("liveSmokeTest", () => {
 
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
+
+  it("classifies Akamai errors.edgesuite.net 403 responses as blocked with httpStatus=403 (HTTP & Playwright)", async () => {
+    const akamaiHtml = `<!doctype html><html><head><title>Access Denied</title></head><body>
+      <h1>Access Denied</h1>
+      Reference #18.deadbeef.1766530000.abcdef
+      <p>https://errors.edgesuite.net/18.deadbeef.1766530000.abcdef</p>
+    </body></html>`;
+
+    const directUrl = "https://www.liverpool.com.mx/tienda/pdp/tv/1154829301";
+    const fallbackUrl = "https://www.liverpool.com.mx/tienda/pdp/laptop/1154829302";
+
+    const mockHttp: HttpFetcher = {
+      async fetch(url: string) {
+        if (url === directUrl) {
+          return { status: 403, url, body: akamaiHtml, headers: {} };
+        }
+        // Initial HTTP 200 shell without __NEXT_DATA__ triggers Playwright fallback
+        return { status: 200, url, body: "<html><body>Loading...</body></html>", headers: {} };
+      },
+    };
+
+    const mockBrowser = {
+      async renderHtml() {
+        return akamaiHtml;
+      },
+      async renderWithStatus() {
+        return { html: akamaiHtml, status: 403 };
+      },
+    };
+
+    const summary = await runLiveSmokeTest([directUrl, fallbackUrl], {
+      http: mockHttp,
+      browser: mockBrowser,
+      allowPlaywright: true,
+      writeFile: false,
+      log: () => {},
+    });
+
+    assert.equal(summary.totals.total, 2);
+    assert.equal(summary.totals.blocked, 2);
+    assert.equal(summary.totals.error, 0);
+
+    const directResult = summary.results[0]!;
+    assert.equal(directResult.status, "blocked");
+    assert.equal(directResult.httpStatus, 403);
+    assert.equal(directResult.usedPlaywright, true);
+
+    const fallbackResult = summary.results[1]!;
+    assert.equal(fallbackResult.status, "blocked");
+    assert.equal(fallbackResult.httpStatus, 403);
+    assert.equal(fallbackResult.usedPlaywright, true);
+  });
 });
