@@ -118,4 +118,51 @@ describe("liveSmokeTest", () => {
     assert.equal(fallbackResult.httpStatus, 403);
     assert.equal(fallbackResult.usedPlaywright, true);
   });
+
+  it("classifies Palacio de Hierro Cloudflare cf-error / Attention Required 403 as blocked with httpStatus=403", async () => {
+    const cfHtml = `<!doctype html><html><head><title>Attention Required! | Cloudflare</title></head><body>
+      <div class="cf-error-details">Sorry, you have been blocked</div>
+    </body></html>`;
+
+    const directUrl = "https://www.elpalaciodehierro.com/bose-audifonos-44190231.html";
+    const fallbackUrl = "https://www.elpalaciodehierro.com/sony-wh1000xm5-44190232.html";
+
+    const mockHttp: HttpFetcher = {
+      async fetch(url: string) {
+        if (url === directUrl) {
+          return { status: 403, url, body: cfHtml, headers: {} };
+        }
+        // Initial HTTP 200 shell without JSON-LD triggers Playwright fallback
+        return { status: 200, url, body: "<html><body>Loading...</body></html>", headers: {} };
+      },
+    };
+
+    const mockBrowser = {
+      async renderHtml() {
+        return cfHtml;
+      },
+      async renderWithStatus() {
+        return { html: cfHtml, status: 403 };
+      },
+    };
+
+    const summary = await runLiveSmokeTest([directUrl, fallbackUrl], {
+      http: mockHttp,
+      browser: mockBrowser,
+      allowPlaywright: true,
+      writeFile: false,
+      log: () => {},
+    });
+
+    assert.equal(summary.totals.total, 2);
+    assert.equal(summary.totals.blocked, 2);
+    assert.equal(summary.totals.error, 0);
+
+    for (const result of summary.results) {
+      assert.equal(result.adapter, "palacio-de-hierro");
+      assert.equal(result.status, "blocked");
+      assert.equal(result.httpStatus, 403);
+      assert.equal(result.usedPlaywright, true);
+    }
+  });
 });

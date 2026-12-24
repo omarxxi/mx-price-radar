@@ -1,7 +1,10 @@
 import {
+  BlockedResponseError,
   REALISTIC_BROWSER_HEADERS,
   createDefaultScraperContext,
+  detectBlockMarker,
   isBlockedResponse,
+  renderViaBrowser,
 } from "./http.ts";
 import {
   extractBrandName,
@@ -37,15 +40,42 @@ export class PalacioAdapter implements StoreAdapter {
     let html: string;
     let usedPlaywright = false;
     const response = await this.ctx.http.fetch(url, REALISTIC_BROWSER_HEADERS);
+    let effectiveHttpStatus: number = response.status;
 
     if (isBlockedResponse(response.status, response.body)) {
       if (!this.ctx.browser) {
-        throw new Error(
+        throw new BlockedResponseError(
           `PalacioAdapter blocked (HTTP ${response.status}) and no Playwright fallback configured`,
+          {
+            httpStatus: response.status,
+            usedPlaywright: false,
+            marker: detectBlockMarker(response.body),
+          },
         );
       }
-      html = await this.ctx.browser.renderHtml(url, REALISTIC_BROWSER_HEADERS);
+      const rendered = await renderViaBrowser(
+        this.ctx.browser,
+        url,
+        REALISTIC_BROWSER_HEADERS,
+      );
       usedPlaywright = true;
+      if (isBlockedResponse(rendered.status, rendered.html)) {
+        const blockedStatus =
+          rendered.status ??
+          (response.status === 403 || response.status === 429 || response.status === 503
+            ? response.status
+            : 403);
+        throw new BlockedResponseError(
+          `PalacioAdapter blocked by WAF after Playwright fallback (HTTP ${blockedStatus})`,
+          {
+            httpStatus: blockedStatus,
+            usedPlaywright: true,
+            marker: detectBlockMarker(rendered.html),
+          },
+        );
+      }
+      html = rendered.html;
+      effectiveHttpStatus = rendered.status ?? response.status;
     } else if (response.status >= 400) {
       throw new Error(`PalacioAdapter failed to fetch ${url} (HTTP ${response.status})`);
     } else {
@@ -58,20 +88,38 @@ export class PalacioAdapter implements StoreAdapter {
         ...parsed,
         extractionMeta: {
           method: usedPlaywright ? "playwright_fallback" : (parsed.extractionMeta?.method ?? "json_ld"),
-          httpStatus: response.status,
+          httpStatus: effectiveHttpStatus,
           usedPlaywright,
           blocked: false,
         },
       };
     } catch (error) {
       if (this.ctx.browser && !isBlockedResponse(response.status, response.body)) {
-        const rendered = await this.ctx.browser.renderHtml(url, REALISTIC_BROWSER_HEADERS);
-        const parsed = this.parseHtml(rendered, url);
+        const rendered = await renderViaBrowser(
+          this.ctx.browser,
+          url,
+          REALISTIC_BROWSER_HEADERS,
+        );
+        if (isBlockedResponse(rendered.status, rendered.html)) {
+          const blockedStatus =
+            rendered.status === 403 || rendered.status === 429 || rendered.status === 503
+              ? rendered.status
+              : (rendered.status ?? 403);
+          throw new BlockedResponseError(
+            `PalacioAdapter blocked by WAF during Playwright fallback (HTTP ${blockedStatus})`,
+            {
+              httpStatus: blockedStatus,
+              usedPlaywright: true,
+              marker: detectBlockMarker(rendered.html),
+            },
+          );
+        }
+        const parsed = this.parseHtml(rendered.html, url);
         return {
           ...parsed,
           extractionMeta: {
             method: "playwright_fallback",
-            httpStatus: response.status,
+            httpStatus: rendered.status ?? response.status,
             usedPlaywright: true,
             blocked: false,
           },
